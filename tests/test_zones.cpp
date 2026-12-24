@@ -97,6 +97,15 @@ TEST(geojson_multipolygon_and_geometry) {
   CHECK(parseGeoJsonZones(text).size() == 2);
 }
 
+TEST(geojson_holes_are_counted) {
+  const std::string text = R"({"type": "Polygon", "coordinates": [
+      [[0, 0], [9, 0], [9, 9], [0, 0]], [[5, 3], [6, 3], [6, 4], [5, 3]]]})";
+  const std::vector<GeoZone> zones = parseGeoJsonZones(text);
+  CHECK(zones.size() == 1);
+  CHECK(zones[0].ring.size() == 3);
+  CHECK(zones[0].holes == 1);
+}
+
 TEST(geojson_errors) {
   CHECK_THROWS(parseGeoJsonZones("{}"));
   CHECK_THROWS(parseGeoJsonZones("[1]"));

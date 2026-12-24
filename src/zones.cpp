@@ -60,6 +60,7 @@ void collect(const json::Value& node, const json::Value* props, std::vector<GeoZ
     z.kind = GeoZone::Kind::Polygon;
     z.name = propertyName(props);
     z.ring = parseRing(node.at("coordinates").at(0));
+    z.holes = node.at("coordinates").size() - 1;
     out.push_back(std::move(z));
   } else if (type == "MultiPolygon") {
     for (const auto& poly : node.at("coordinates").items) {
@@ -67,6 +68,7 @@ void collect(const json::Value& node, const json::Value* props, std::vector<GeoZ
       z.kind = GeoZone::Kind::Polygon;
       z.name = propertyName(props);
       z.ring = parseRing(poly.at(0));
+      z.holes = poly.size() - 1;
       out.push_back(std::move(z));
     }
   } else if (type == "Point") {

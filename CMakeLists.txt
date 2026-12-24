@@ -71,6 +71,24 @@ if(UAV_BUILD_TESTS)
   if(UAV_BUILD_CLI)
     add_test(NAME cli_help COMMAND uav-plan --help)
     add_test(NAME cli_plan COMMAND uav-plan plan --synthetic 6 --seed 3 --planner thetastar --smooth)
+    set(survey_args survey --synthetic 6 --seed 3 --polygon-xy 300,300,1300,300,1300,900,300,900 --spacing 200)
+    add_test(NAME cli_survey COMMAND uav-plan ${survey_args} --heading 90 --ascii --out-wpl survey.waypoints
+             --out-plan survey.plan --out-geojson survey.geojson --out-kml survey.kml --out-items survey.json)
+    add_test(NAME cli_survey_conflict COMMAND uav-plan ${survey_args} --circle-xy 500,900,20)
+    set_tests_properties(cli_survey_conflict PROPERTIES PASS_REGULAR_EXPRESSION "1 of 9 legs touch a no-fly zone")
+    add_test(NAME cli_survey_conflict_fails COMMAND uav-plan ${survey_args} --circle-xy 500,900,20)
+    set_tests_properties(cli_survey_conflict_fails PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME cli_survey_unknown_option COMMAND uav-plan ${survey_args} --circel-xy 500,900,20)
+    set_tests_properties(cli_survey_unknown_option PROPERTIES PASS_REGULAR_EXPRESSION "unknown option --circel-xy")
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/area.geojson
+      "{\"type\": \"Polygon\", \"coordinates\": [[[8.004, 47.004], [8.012, 47.004], [8.012, 47.010], [8.004, 47.004]]]}")
+    add_test(NAME cli_survey_area COMMAND uav-plan survey --synthetic 6 --spacing 100
+             --area ${CMAKE_CURRENT_BINARY_DIR}/area.geojson)
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/holes.geojson
+      "{\"type\": \"Polygon\", \"coordinates\": [[[8.004, 47.004], [8.012, 47.004], [8.012, 47.010], [8.004, 47.004]], [[8.010, 47.005], [8.011, 47.005], [8.011, 47.006], [8.010, 47.005]]]}")
+    add_test(NAME cli_survey_holes COMMAND uav-plan survey --synthetic 6 --spacing 100
+             --area ${CMAKE_CURRENT_BINARY_DIR}/holes.geojson)
+    set_tests_properties(cli_survey_holes PROPERTIES PASS_REGULAR_EXPRESSION "must not have holes")
     add_test(NAME cli_bench COMMAND uav-plan benchmark --maps 2 --size 5 --seed 1 --rrt-iterations 800)
   endif()
 endif()
