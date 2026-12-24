@@ -32,6 +32,10 @@ struct Profile {
   bool within_ceiling = true;
 };
 
+/// Throws uav::Error unless the gradients are positive and finite, the clearance and sampling
+/// distance finite and not negative, and the ceiling not negative (+infinity also means none).
+void checkProfileConfig(const ProfileConfig& config);
+
 /// Terrain-following altitude profile: at least `agl_m` above the ground everywhere and
 /// never steeper than the configured climb / descent gradients.
 [[nodiscard]] Profile buildProfile(const Terrain& terrain, const std::vector<Vec2>& path,

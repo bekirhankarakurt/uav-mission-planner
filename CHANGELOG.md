@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 - `uav-plan plan`, `benchmark`, `gen` and `info` reject unknown options with exit code 2. They used to ignore them, so a mistyped no-fly zone option produced a mission without that zone.
 - No-fly zones with NaN or infinite coordinates are rejected. They used to be accepted and then never matched.
+- `plan` and `benchmark` reject NaN, infinite and negative values for the zone margin, height above ground, cost weights, RRT* step and sampling distance, gradient limits that are not positive and finite, an RRT* goal bias outside 0 to 1, and a NaN ceiling, in C++ and Python. A NaN margin used to switch off every no-fly zone, and a NaN or negative `--max-alt` the ceiling. `--max-alt 0` still means no ceiling.
 - QGroundControl `.plan` export tags MSL waypoints (global frame) as absolute altitude mode 2. Mode 1 is height above home, so QGC was adding the home elevation on top of the planned MSL altitude. Relative-frame items stay mode 1, terrain-frame items use mode 4, and a mix of frames sets the plan-wide mode to mixed (0).
 
 ## [1.0.0] - 2026-11-05

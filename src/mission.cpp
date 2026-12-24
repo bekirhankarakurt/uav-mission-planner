@@ -96,6 +96,7 @@ EndpointResult addEndpoints(Mission& mission, const Terrain& terrain, const Zone
 MissionPlan planMission(const Terrain& terrain, const ZoneSet& zones, Vec2 start, Vec2 goal,
                         PlannerKind kind, const PlannerConfig& planner, const ProfileConfig& profile,
                         const RrtParams& rrt, bool smooth) {
+  checkProfileConfig(profile);
   PlannerConfig pc = planner;
   pc.agl_m = profile.agl_m;
   if (profile.max_altitude_m > 0.0) pc.max_altitude_m = profile.max_altitude_m;

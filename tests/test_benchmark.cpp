@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,12 @@ TEST(benchmark_formatting) {
 TEST(benchmark_rejects_empty_runs) {
   BenchmarkConfig cfg = smallConfig();
   cfg.maps = 0;
+  CHECK_THROWS(runBenchmark(cfg));
+}
+
+TEST(benchmark_rejects_a_nan_margin) {
+  BenchmarkConfig cfg = smallConfig();
+  cfg.planner.zone_margin_m = std::nan("");
   CHECK_THROWS(runBenchmark(cfg));
 }
 
