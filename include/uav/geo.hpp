@@ -31,6 +31,11 @@ struct Vec2 {
 [[nodiscard]] inline double length(Vec2 a) { return std::hypot(a.x, a.y); }
 [[nodiscard]] inline double distance(Vec2 a, Vec2 b) { return length(a - b); }
 
+/// Distance in metres from p to the segment a-b.
+[[nodiscard]] double pointSegmentDistance(Vec2 p, Vec2 a, Vec2 b);
+/// Smallest distance in metres between the segments a-b and c-d (0 when they cross).
+[[nodiscard]] double segmentDistance(Vec2 a, Vec2 b, Vec2 c, Vec2 d);
+
 struct Enu {
   double e = 0.0;
   double n = 0.0;

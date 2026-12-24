@@ -10,32 +10,6 @@ namespace uav {
 
 namespace {
 
-double cross(Vec2 a, Vec2 b, Vec2 c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
-
-bool properIntersect(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
-  const double d1 = cross(c, d, a);
-  const double d2 = cross(c, d, b);
-  const double d3 = cross(a, b, c);
-  const double d4 = cross(a, b, d);
-  return ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
-         ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0));
-}
-
-double pointSegDist(Vec2 p, Vec2 a, Vec2 b) {
-  const Vec2 ab = b - a;
-  const double len2 = ab.x * ab.x + ab.y * ab.y;
-  if (len2 <= 0.0) return distance(p, a);
-  const Vec2 ap = p - a;
-  const double t = std::clamp((ap.x * ab.x + ap.y * ab.y) / len2, 0.0, 1.0);
-  return distance(p, a + ab * t);
-}
-
-double segSegDist(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
-  if (properIntersect(a, b, c, d)) return 0.0;
-  return std::min(std::min(pointSegDist(a, c, d), pointSegDist(b, c, d)),
-                  std::min(pointSegDist(c, a, b), pointSegDist(d, a, b)));
-}
-
 bool pointInPolygon(Vec2 p, const std::vector<Vec2>& pts) {
   bool inside = false;
   for (std::size_t i = 0, j = pts.size() - 1; i < pts.size(); j = i++) {
@@ -164,7 +138,7 @@ bool ZoneSet::blocked(Vec2 p, double margin) const {
     if (p.x < poly.lo.x - m || p.x > poly.hi.x + m || p.y < poly.lo.y - m || p.y > poly.hi.y + m) continue;
     if (pointInPolygon(p, poly.points)) return true;
     for (std::size_t i = 0, j = poly.points.size() - 1; i < poly.points.size(); j = i++) {
-      if (pointSegDist(p, poly.points[i], poly.points[j]) <= m) return true;
+      if (pointSegmentDistance(p, poly.points[i], poly.points[j]) <= m) return true;
     }
   }
   return false;
@@ -173,7 +147,7 @@ bool ZoneSet::blocked(Vec2 p, double margin) const {
 bool ZoneSet::segmentBlocked(Vec2 a, Vec2 b, double margin) const {
   const double m = std::max(margin, 0.0);
   for (const Circle& c : circles_) {
-    if (pointSegDist(c.center, a, b) <= c.radius + m) return true;
+    if (pointSegmentDistance(c.center, a, b) <= c.radius + m) return true;
   }
   for (const Polygon& poly : polygons_) {
     if (std::max(a.x, b.x) < poly.lo.x - m || std::min(a.x, b.x) > poly.hi.x + m ||
@@ -182,7 +156,7 @@ bool ZoneSet::segmentBlocked(Vec2 a, Vec2 b, double margin) const {
     }
     if (pointInPolygon(a, poly.points)) return true;
     for (std::size_t i = 0, j = poly.points.size() - 1; i < poly.points.size(); j = i++) {
-      if (segSegDist(a, b, poly.points[i], poly.points[j]) <= m) return true;
+      if (segmentDistance(a, b, poly.points[i], poly.points[j]) <= m) return true;
     }
   }
   return false;
