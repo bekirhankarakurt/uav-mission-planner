@@ -199,6 +199,12 @@ PYBIND11_MODULE(_core, m) {
       })
       .def("__len__", [](const ZoneSet& z) { return z.circles().size() + z.polygons().size(); });
 
+  m.def("parse_geojson_area", [](const std::string& text) {
+    std::vector<XY> out;
+    for (const LatLon& p : parseGeoJsonArea(text)) out.emplace_back(p.lat, p.lon);
+    return out;
+  }, py::arg("text"), "Corners (lat, lon) of the only polygon in GeoJSON text, which must not have holes.");
+
   // ---- configuration -------------------------------------------------------------------------
   py::class_<PlannerConfig>(m, "PlannerConfig")
       .def(py::init([](const py::kwargs& kw) {

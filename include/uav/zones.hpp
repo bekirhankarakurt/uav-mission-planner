@@ -24,6 +24,10 @@ struct GeoZone {
 /// Point features with a "radius_m" (or "radius") property become circles.
 [[nodiscard]] std::vector<GeoZone> parseGeoJsonZones(const std::string& text);
 
+/// Corners of the only polygon in GeoJSON text. Throws uav::Error when there is any other
+/// number of shapes, a circle, or a polygon with holes.
+[[nodiscard]] std::vector<LatLon> parseGeoJsonArea(const std::string& text);
+
 /// No-fly zones in the planar (metric) frame of a terrain.
 class ZoneSet {
  public:

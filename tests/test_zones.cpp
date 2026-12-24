@@ -106,6 +106,20 @@ TEST(geojson_holes_are_counted) {
   CHECK(zones[0].holes == 1);
 }
 
+TEST(geojson_area) {
+  const std::vector<LatLon> area =
+      parseGeoJsonArea(R"({"type": "Polygon", "coordinates": [[[1, 2], [9, 2], [9, 8], [1, 2]]]})");
+  CHECK(area.size() == 3);
+  CHECK(area[0].lat == 2.0 && area[0].lon == 1.0);
+  CHECK_THROWS(parseGeoJsonArea(R"({"type": "FeatureCollection", "features": []})"));
+  CHECK_THROWS(parseGeoJsonArea(R"({"type": "Polygon", "coordinates": [
+      [[0, 0], [9, 0], [9, 9], [0, 0]], [[5, 3], [6, 3], [6, 4], [5, 3]]]})"));
+  CHECK_THROWS(parseGeoJsonArea(R"({"type": "MultiPolygon", "coordinates": [
+      [[[0, 0], [1, 0], [1, 1], [0, 0]]], [[[5, 5], [6, 5], [6, 6], [5, 5]]]]})"));
+  CHECK_THROWS(parseGeoJsonArea(R"({"type": "Feature", "properties": {"radius_m": 50},
+      "geometry": {"type": "Point", "coordinates": [1, 2]}})"));
+}
+
 TEST(geojson_errors) {
   CHECK_THROWS(parseGeoJsonZones("{}"));
   CHECK_THROWS(parseGeoJsonZones("[1]"));

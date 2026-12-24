@@ -314,12 +314,9 @@ std::vector<uav::Vec2> surveyPolygon(const Args& args, const uav::Terrain& terra
 
   std::vector<uav::Vec2> points;
   if (args.has("area")) {
-    const auto shapes = uav::parseGeoJsonZones(readFile(args.get("area", "")));
-    if (shapes.size() != 1 || shapes.front().kind != uav::GeoZone::Kind::Polygon) {
-      throw uav::Error("--area must contain exactly one polygon");
+    for (const uav::LatLon& ll : uav::parseGeoJsonArea(readFile(args.get("area", "")))) {
+      points.push_back(terrain.toXY(ll));
     }
-    if (shapes.front().holes != 0) throw uav::Error("--area polygon must not have holes; pass them as --zones");
-    for (const uav::LatLon& ll : shapes.front().ring) points.push_back(terrain.toXY(ll));
     return points;
   }
   const std::string name = args.has("polygon") ? "polygon" : "polygon-xy";
