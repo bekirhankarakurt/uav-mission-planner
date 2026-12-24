@@ -42,6 +42,7 @@ add_library(uavcore STATIC
   src/planner.cpp
   src/profile.cpp
   src/mission.cpp
+  src/survey.cpp
   src/export.cpp
   src/render.cpp
   src/benchmark.cpp)
@@ -61,7 +62,7 @@ endif()
 
 if(UAV_BUILD_TESTS)
   enable_testing()
-  foreach(name geo json terrain zones planners profile export benchmark)
+  foreach(name geo json terrain zones planners profile survey export benchmark)
     add_executable(test_${name} tests/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE uavcore)
     uav_set_warnings(test_${name})
