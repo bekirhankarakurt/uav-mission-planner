@@ -15,6 +15,7 @@ Plan terrain-following UAV missions around no-fly zones with A*, Theta* or RRT* 
 - **Never flies where it should not.** Circular and polygon no-fly zones (GeoJSON), with an optional stand-off margin.
 - **Area surveys.** Covers a polygon with parallel (lawnmower) lines at a given spacing and heading, and refuses to export when a leg touches a no-fly zone.
 - **Terrain-following altitude profile.** Minimum height above ground (AGL) plus climb and descent gradient limits, so a ridge ahead starts a climb early enough.
+- **Takeoff, landing and return to launch.** Optional mission items, with the way back to launch checked against zones, terrain and ceiling.
 - **Ready for the aircraft.** Exports QGroundControl WPL 110, QGroundControl `.plan` (with geofence), a MAVLink-style mission item list, GeoJSON and KML.
 - **Small and dependency-free.** C++17 core with no third-party code; the Python package is a thin pybind11 wrapper with an optional matplotlib plot.
 - **Tested.** C++ unit tests under GCC, Clang and ASan/UBSan, plus a pytest suite, on every push.
@@ -136,6 +137,16 @@ from uav_planner.viz import plot_mission                   # needs matplotlib
 plot_mission(terrain, zones, mp, save="mission.png")
 ```
 
+Takeoff and landing items are added to a finished mission, before it is exported:
+
+```python
+ends = up.add_endpoints(mp.mission, terrain, zones, takeoff=True, end="rtl")   # or end="land"
+if ends.ok:
+    print("return altitude above home:", ends.return_alt_m - mp.mission.home_alt)
+else:                                                       # mp.mission.items is now empty
+    print("way back clear of zones:", ends.return_clear, "below ceiling:", ends.within_ceiling)
+```
+
 Surveys take the polygon as (x, y) metres; the mission stays empty unless `ok` is true:
 
 ```python
@@ -189,10 +200,12 @@ Main options of `plan`:
 | `--max-alt M` | MSL ceiling | none |
 | `--rrt-iterations N`, `--rrt-step M`, `--rrt-seed N` | RRT* settings | 3000, auto, `--seed` |
 | `--smooth` | Shortcut the path using line-of-sight checks | off |
+| `--takeoff` | Start with a takeoff item instead of a plain waypoint | off |
+| `--end NAME` | `none`, `land` (at the last waypoint) or `rtl` (return to launch) | `none` |
 | `--ascii` | Print an ASCII map | off |
 | `--out-wpl`, `--out-plan`, `--out-geojson`, `--out-kml`, `--out-items` | Output files | |
 
-Options of `survey`, in addition to the terrain, zone, `--agl`, `--margin`, `--max-climb`, `--max-descent`, `--max-alt`, `--ascii` and `--out-*` options above:
+Options of `survey`, in addition to the terrain, zone, `--agl`, `--margin`, `--max-climb`, `--max-descent`, `--max-alt`, `--takeoff`, `--end`, `--ascii` and `--out-*` options above:
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -205,12 +218,20 @@ How `survey` behaves:
 
 - Every point of the area is within half a spacing of a line, measured across the lines. Where an edge is slanted, a line runs past it to cover the corner of its strip, so the flight can leave the polygon there.
 - Lines and the turns between them are checked against the no-fly zones, but never rerouted. A conflict lists the legs, writes no files and exits with 1. The same goes for a profile above `--max-alt`.
-- The flight to the first waypoint and back from the last one is not planned or checked.
+- The flight to the first waypoint is not planned or checked. The way back from the last one is only checked with `--end rtl`.
 - Concave areas work as long as every line crosses them in one piece. Otherwise the command asks for another heading or a divided area. Degenerate and self-intersecting polygons are rejected.
+
+How `--takeoff` and `--end` behave (`plan` and `survey`):
+
+- The home position is the ground below the first waypoint. `--takeoff` turns that waypoint into `NAV_TAKEOFF` (22) at the same altitude.
+- `--end land` adds `NAV_LAND` (21) at the last waypoint, with the terrain elevation as its altitude.
+- `--end rtl` adds `NAV_RETURN_TO_LAUNCH` (20). The autopilot flies that leg at the return altitude set in its own parameters, which a mission file cannot carry. The command assumes a straight line, prints the lowest return altitude above home that keeps `--agl` on the way, and leaves setting it to you.
+- If that line touches a no-fly zone (plus `--margin`), or needs more than `--max-alt`, nothing is exported and the exit code is 1.
+- The items are meant for multirotors: there is no landing approach for fixed-wing aircraft. They have not been tried in QGroundControl, in a simulator or on a vehicle.
 
 Every command rejects options it does not know, so a mistyped zone option cannot be ignored.
 
-Exit codes: `0` success, `1` no path found (`plan`), or a zone conflict or exceeded ceiling (`survey`), `2` usage or input error.
+Exit codes: `0` success, `1` no path found (`plan`), a zone conflict or exceeded ceiling (`survey`), or an unsafe way back (`--end rtl`), `2` usage or input error.
 
 ## Planner comparison
 
@@ -284,7 +305,6 @@ Coordinates inside the planner are metres east / north of the terrain's south-we
 - Multi-vehicle and multi-goal missions.
 - Surveys that split concave areas and route around no-fly zones.
 - GeoTIFF and zipped SRTM input, and automatic tile stitching.
-- Takeoff, landing and return-to-launch mission items.
 - Time-based and altitude-band airspace zones.
 
 ## License
