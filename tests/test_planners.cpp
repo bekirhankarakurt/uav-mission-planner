@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "test_util.hpp"
@@ -9,6 +10,9 @@
 using namespace uav;
 
 namespace {
+
+const double kNaN = std::numeric_limits<double>::quiet_NaN();
+const double kInf = std::numeric_limits<double>::infinity();
 
 Terrain flatTerrain(std::size_t n, double cell) {
   return Terrain(n, n, cell, cell, LatLon(47.0, 8.0), 47.0, std::vector<float>(n * n, 0.0F));
@@ -226,6 +230,67 @@ TEST(pipeline_produces_valid_missions) {
     }
     CHECK_NEAR(distance(mp.path.front(), s), 0.0, 1e-9);
     CHECK_NEAR(distance(mp.path.back(), g), 0.0, 1e-9);
+  }
+}
+
+TEST(nan_margin_does_not_open_the_zones) {
+  const Terrain t = flatTerrain(41, 10.0);
+  ZoneSet zones;
+  zones.addCircle(Vec2(200, 200), 60.0);
+  const Vec2 s(20, 200);
+  const Vec2 g(380, 200);
+  PlannerConfig pc;
+  for (const PlannerKind kind : {PlannerKind::AStar, PlannerKind::ThetaStar, PlannerKind::RrtStar}) {
+    pc.zone_margin_m = 0.0;
+    const MissionPlan mp = planMission(t, zones, s, g, kind, pc, ProfileConfig(), RrtParams(), true);
+    CHECK(mp.result.found);
+    CHECK(pathAvoidsZones(zones, mp.path, 0.0));
+    pc.zone_margin_m = kNaN;
+    CHECK_THROWS(planMission(t, zones, s, g, kind, pc, ProfileConfig(), RrtParams(), true));
+  }
+}
+
+TEST(nan_ceiling_does_not_lift_the_limit) {
+  const Terrain t = flatTerrain(41, 10.0);
+  const ZoneSet zones;
+  const Vec2 s(20, 200);
+  const Vec2 g(380, 200);
+  auto found = [&](double plannerCeiling, double profileCeiling) {
+    PlannerConfig pc;
+    pc.max_altitude_m = plannerCeiling;
+    ProfileConfig prof;  // 50 m above flat ground at 0 m
+    prof.max_altitude_m = profileCeiling;
+    return planMission(t, zones, s, g, PlannerKind::ThetaStar, pc, prof, RrtParams(), true).result.found;
+  };
+  CHECK(!found(kInf, 40.0));
+  CHECK(!found(40.0, 0.0));
+  CHECK_THROWS(found(kInf, kNaN));
+  CHECK_THROWS(found(kNaN, 0.0));
+  CHECK_THROWS(found(kInf, -40.0));
+  CHECK_THROWS(found(-kInf, 0.0));
+  // The documented ways to say "no ceiling".
+  CHECK(found(kInf, 0.0));
+  CHECK(found(kInf, kInf));
+}
+
+TEST(bad_planner_and_rrt_values_are_rejected) {
+  const Terrain t = flatTerrain(11, 10.0);
+  const ZoneSet zones;
+  for (const double bad : {kNaN, kInf, -1.0}) {
+    for (double PlannerConfig::*field : {&PlannerConfig::agl_m, &PlannerConfig::zone_margin_m,
+                                         &PlannerConfig::climb_weight, &PlannerConfig::terrain_weight}) {
+      PlannerConfig pc;
+      pc.*field = bad;
+      CHECK_THROWS(PlanningContext(t, zones, pc));
+    }
+    const PlanningContext ctx(t, zones, PlannerConfig());
+    RrtParams step;
+    step.step_m = bad;
+    CHECK_THROWS(planRrtStar(ctx, Vec2(10, 10), Vec2(90, 90), step));
+    CHECK_THROWS(plan(PlannerKind::AStar, ctx, Vec2(10, 10), Vec2(90, 90), step));
+    RrtParams bias;
+    bias.goal_bias = bad;
+    CHECK_THROWS(planRrtStar(ctx, Vec2(10, 10), Vec2(90, 90), bias));
   }
 }
 

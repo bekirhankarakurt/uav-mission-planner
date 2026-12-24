@@ -44,7 +44,8 @@ struct PlanResult {
   std::size_t nodes = 0;           ///< expanded nodes (A*, Theta*) or tree size (RRT*)
 };
 
-/// Cost model and collision checks shared by all planners.
+/// Cost model and collision checks shared by all planners. The constructor throws uav::Error for
+/// a config with NaN, infinite or negative values; only the ceiling may be +infinity (none) or negative.
 class PlanningContext {
  public:
   PlanningContext(const Terrain& terrain, const ZoneSet& zones, PlannerConfig config);
@@ -71,8 +72,10 @@ class PlanningContext {
 
 [[nodiscard]] PlanResult planAStar(const PlanningContext& ctx, Vec2 start, Vec2 goal);
 [[nodiscard]] PlanResult planThetaStar(const PlanningContext& ctx, Vec2 start, Vec2 goal);
+/// Throws uav::Error unless step_m is finite and not negative and goal_bias is in [0, 1].
 [[nodiscard]] PlanResult planRrtStar(const PlanningContext& ctx, Vec2 start, Vec2 goal,
                                      const RrtParams& params = RrtParams());
+/// Checks `rrt` like planRrtStar, whichever planner is selected.
 [[nodiscard]] PlanResult plan(PlannerKind kind, const PlanningContext& ctx, Vec2 start, Vec2 goal,
                               const RrtParams& rrt = RrtParams());
 

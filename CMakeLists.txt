@@ -99,6 +99,11 @@ if(UAV_BUILD_TESTS)
     add_test(NAME cli_survey_land COMMAND uav-plan ${survey_args} --takeoff --end land)
     add_test(NAME cli_bad_end COMMAND uav-plan ${survey_args} --end hover)
     set_tests_properties(cli_bad_end PROPERTIES PASS_REGULAR_EXPRESSION "unknown mission end 'hover'")
+    foreach(option margin max-alt)
+      add_test(NAME cli_plan_nan_${option} COMMAND uav-plan plan --synthetic 5 --circle-xy 480,480,120 --${option} nan)
+    endforeach()
+    set_tests_properties(cli_plan_nan_margin PROPERTIES PASS_REGULAR_EXPRESSION "error: planner: zone margin")
+    set_tests_properties(cli_plan_nan_max-alt PROPERTIES PASS_REGULAR_EXPRESSION "error: profile: altitude ceiling")
     # Every subcommand takes all of its own options and rejects any other one.
     add_test(NAME cli_gen COMMAND uav-plan gen --synthetic 6 --seed 3 --cell 30 --max-height 1200 --roughness 0.5
              --out N47E008.hgt)

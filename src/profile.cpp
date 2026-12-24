@@ -31,11 +31,23 @@ void computeStats(const Terrain& terrain, Profile& prof, double ceiling) {
 
 }  // namespace
 
+void checkProfileConfig(const ProfileConfig& cfg) {
+  if (!std::isfinite(cfg.agl_m) || cfg.agl_m < 0.0) {
+    throw Error("profile: height above ground must be finite and not negative");
+  }
+  if (!std::isfinite(cfg.max_climb_gradient) || cfg.max_climb_gradient <= 0.0 ||
+      !std::isfinite(cfg.max_descent_gradient) || cfg.max_descent_gradient <= 0.0) {
+    throw Error("profile: gradient limits must be positive and finite");
+  }
+  if (!std::isfinite(cfg.sample_m) || cfg.sample_m < 0.0) {
+    throw Error("profile: sampling distance must be finite and not negative");
+  }
+  if (!(cfg.max_altitude_m >= 0.0)) throw Error("profile: altitude ceiling must not be NaN or negative");
+}
+
 Profile buildProfile(const Terrain& terrain, const std::vector<Vec2>& path, const ProfileConfig& cfg) {
   if (path.size() < 2) throw Error("profile: path needs at least two points");
-  if (cfg.max_climb_gradient <= 0.0 || cfg.max_descent_gradient <= 0.0) {
-    throw Error("profile: gradient limits must be positive");
-  }
+  checkProfileConfig(cfg);
   const double step = cfg.sample_m > 0.0 ? cfg.sample_m : std::min(terrain.cellX(), terrain.cellY());
 
   Profile prof;

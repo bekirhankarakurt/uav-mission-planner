@@ -71,6 +71,20 @@ def test_unknown_planner_is_rejected(terrain, zones):
         up.plan_path(terrain, zones, START, GOAL, planner="dijkstra")
 
 
+@pytest.mark.parametrize("configs, message", [
+    ({"planner_config": up.PlannerConfig(zone_margin_m=math.nan)}, "zone margin"),
+    ({"planner_config": up.PlannerConfig(max_altitude_m=math.nan)}, "altitude ceiling"),
+    ({"planner_config": up.PlannerConfig(climb_weight=-1.0)}, "climb weight"),
+    ({"profile_config": up.ProfileConfig(max_altitude_m=math.nan)}, "altitude ceiling"),
+    ({"profile_config": up.ProfileConfig(agl_m=math.inf)}, "height above ground"),
+    ({"profile_config": up.ProfileConfig(max_climb_gradient=math.nan)}, "gradient limits"),
+    ({"rrt": up.RrtParams(step_m=math.nan)}, "RRT step"),
+])
+def test_bad_config_values_are_rejected(terrain, zones, configs, message):
+    with pytest.raises(up.PlannerError, match=message):
+        up.plan_mission(terrain, zones, START, GOAL, **configs)
+
+
 def test_config_keywords():
     cfg = up.PlannerConfig(agl_m=80.0, climb_weight=2.5)
     assert cfg.agl_m == 80.0 and cfg.climb_weight == 2.5

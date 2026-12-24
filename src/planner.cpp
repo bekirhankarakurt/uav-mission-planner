@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <queue>
 #include <random>
 #include <utility>
@@ -24,6 +25,25 @@ double elapsedMs(Clock::time_point t0) {
 double toD(std::size_t v) { return static_cast<double>(v); }
 
 constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+
+void checkNotNegative(double v, const std::string& what) {
+  if (!std::isfinite(v) || v < 0.0) throw Error("planner: " + what + " must be finite and not negative");
+}
+
+void checkPlannerConfig(const PlannerConfig& cfg) {
+  checkNotNegative(cfg.agl_m, "height above ground");
+  checkNotNegative(cfg.zone_margin_m, "zone margin");
+  checkNotNegative(cfg.climb_weight, "climb weight");
+  checkNotNegative(cfg.terrain_weight, "terrain weight");
+  if (std::isnan(cfg.max_altitude_m) || cfg.max_altitude_m == -std::numeric_limits<double>::infinity()) {
+    throw Error("planner: altitude ceiling must be a number, or +infinity for none");
+  }
+}
+
+void checkRrtParams(const RrtParams& params) {
+  checkNotNegative(params.step_m, "RRT step");
+  if (!(params.goal_bias >= 0.0 && params.goal_bias <= 1.0)) throw Error("planner: RRT goal bias must be in [0, 1]");
+}
 
 }  // namespace
 
@@ -48,6 +68,7 @@ PlannerKind parsePlannerKind(const std::string& name) {
 PlanningContext::PlanningContext(const Terrain& terrain, const ZoneSet& zones, PlannerConfig config)
     : terrain_(terrain), zones_(zones), config_(config) {
   if (terrain.cols() < 2) throw Error("planner: terrain is empty");
+  checkPlannerConfig(config);
   sampleStep_ = std::min(terrain.cellX(), terrain.cellY());
   zMin_ = terrain.minElevation();
   zSpan_ = std::max(terrain.maxElevation() - zMin_, 1.0);
@@ -275,6 +296,7 @@ PlanResult planRrtStar(const PlanningContext& ctx, Vec2 start, Vec2 goal, const 
   const Terrain& terr = ctx.terrain();
   const double width = terr.widthM();
   const double height = terr.heightM();
+  checkRrtParams(params);
   const double step = params.step_m > 0.0 ? params.step_m : 0.04 * std::max(width, height);
   const double nearRadius = 2.5 * step;
   Rng rng(params.seed);
@@ -373,6 +395,7 @@ PlanResult planRrtStar(const PlanningContext& ctx, Vec2 start, Vec2 goal, const 
 }
 
 PlanResult plan(PlannerKind kind, const PlanningContext& ctx, Vec2 start, Vec2 goal, const RrtParams& rrt) {
+  checkRrtParams(rrt);
   switch (kind) {
     case PlannerKind::AStar: return planAStar(ctx, start, goal);
     case PlannerKind::ThetaStar: return planThetaStar(ctx, start, goal);

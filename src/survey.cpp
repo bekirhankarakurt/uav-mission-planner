@@ -71,7 +71,7 @@ bool onTerrain(const Terrain& terrain, Vec2 p) {
          p.y <= terrain.heightM() + kToleranceM;
 }
 
-void checkProfileConfig(const ProfileConfig& cfg) {
+void checkSurveyProfile(const ProfileConfig& cfg) {
   if (!std::isfinite(cfg.agl_m) || cfg.agl_m <= 0.0) throw Error("survey: height above ground must be positive");
   if (!std::isfinite(cfg.max_climb_gradient) || cfg.max_climb_gradient <= 0.0 ||
       !std::isfinite(cfg.max_descent_gradient) || cfg.max_descent_gradient <= 0.0) {
@@ -149,7 +149,7 @@ SurveyPlan planSurvey(const Terrain& terrain, const ZoneSet& zones, const std::v
   if (!std::isfinite(survey.zone_margin_m) || survey.zone_margin_m < 0.0) {
     throw Error("survey: zone margin must not be negative");
   }
-  checkProfileConfig(profile);
+  checkSurveyProfile(profile);
 
   SurveyPlan out;
   out.path = surveyPath(polygon, survey);

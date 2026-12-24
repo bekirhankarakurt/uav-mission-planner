@@ -125,6 +125,14 @@ def test_survey_rejects_bad_area_files(tmp_path, content, message, capsys):
     assert message in capsys.readouterr().err
 
 
+def test_plan_rejects_a_nan_margin(tmp_path, capsys):
+    target = tmp_path / "mission.plan"
+    args = ["plan", "--synthetic", "6", "--circle-xy", "960,960,200", "--margin", "nan", "--out-plan", str(target)]
+    assert cli.main(args) == 2
+    assert "zone margin" in capsys.readouterr().err
+    assert not target.exists()
+
+
 def test_benchmark_command(capsys):
     assert cli.main(["benchmark", "--maps", "2", "--size", "5", "--rrt-iterations", "500"]) == 0
     out = capsys.readouterr().out

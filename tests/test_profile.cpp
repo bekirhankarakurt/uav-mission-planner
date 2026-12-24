@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "test_util.hpp"
@@ -130,6 +131,29 @@ TEST(profile_rejects_bad_input) {
   ProfileConfig bad;
   bad.max_climb_gradient = 0.0;
   CHECK_THROWS(buildProfile(t, {Vec2(0, 0), Vec2(10, 10)}, bad));
+}
+
+TEST(bad_profile_values_are_rejected) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const double bad : {nan, inf, -1.0}) {
+    for (double ProfileConfig::*field : {&ProfileConfig::agl_m, &ProfileConfig::max_climb_gradient,
+                                         &ProfileConfig::max_descent_gradient, &ProfileConfig::sample_m}) {
+      ProfileConfig cfg;
+      cfg.*field = bad;
+      CHECK_THROWS(checkProfileConfig(cfg));
+    }
+  }
+  ProfileConfig ceiling;
+  ceiling.max_altitude_m = nan;
+  CHECK_THROWS(checkProfileConfig(ceiling));
+  ceiling.max_altitude_m = -1.0;
+  CHECK_THROWS(checkProfileConfig(ceiling));
+  ceiling.max_altitude_m = inf;
+  checkProfileConfig(ceiling);
+  ProfileConfig zero;
+  zero.agl_m = 0.0;
+  checkProfileConfig(zero);
 }
 
 TEST_MAIN()
