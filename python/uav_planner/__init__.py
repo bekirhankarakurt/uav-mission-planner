@@ -2,6 +2,7 @@
 
 from ._core import (
     BenchmarkRow,
+    EndpointResult,
     Mission,
     MissionItem,
     MissionPlan,
@@ -14,6 +15,7 @@ from ._core import (
     Terrain,
     Zones,
     __version__,
+    add_endpoints,
     benchmark_csv,
     benchmark_markdown,
     bearing,
@@ -40,6 +42,7 @@ PLANNERS = ("astar", "thetastar", "rrtstar")
 
 __all__ = [
     "BenchmarkRow",
+    "EndpointResult",
     "Mission",
     "MissionItem",
     "MissionPlan",
@@ -53,6 +56,7 @@ __all__ = [
     "Terrain",
     "Zones",
     "__version__",
+    "add_endpoints",
     "benchmark_csv",
     "benchmark_markdown",
     "bearing",

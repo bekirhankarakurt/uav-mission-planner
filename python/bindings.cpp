@@ -348,6 +348,24 @@ PYBIND11_MODULE(_core, m) {
         py::arg("zone_margin_m") = 0.0, py::arg("profile_config") = ProfileConfig(),
         "Cover an (x, y) polygon with parallel lines. The mission is empty unless `ok`.");
 
+  py::class_<EndpointResult>(m, "EndpointResult")
+      .def_property_readonly("ok", &EndpointResult::ok)
+      .def_readonly("return_clear", &EndpointResult::return_clear)
+      .def_readonly("within_ceiling", &EndpointResult::within_ceiling)
+      .def_readonly("return_alt_m", &EndpointResult::return_alt_m);
+
+  m.def("add_endpoints", [](Mission& mission, const Terrain& t, const ZoneSet& z, bool takeoff,
+                            const std::string& end, double zone_margin_m, const ProfileConfig& prof) {
+    EndpointConfig cfg;
+    cfg.takeoff = takeoff;
+    cfg.end = parseMissionEnd(end);
+    cfg.zone_margin_m = zone_margin_m;
+    return addEndpoints(mission, t, z, cfg, prof);
+  }, py::arg("mission"), py::arg("terrain"), py::arg("zones"), py::arg("takeoff") = false, py::arg("end") = "none",
+        py::arg("zone_margin_m") = 0.0, py::arg("profile_config") = ProfileConfig(),
+        "Add takeoff and 'land' or 'rtl' items to `mission` in place. Its items are cleared unless the "
+        "result is `ok`.");
+
   // ---- export / import -----------------------------------------------------------------------
   m.def("to_wpl", &toWpl, py::arg("mission"));
   m.def("parse_wpl", &parseWpl, py::arg("text"));
