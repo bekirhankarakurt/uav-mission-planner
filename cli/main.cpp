@@ -202,6 +202,7 @@ void writeExports(const Args& args, const uav::Mission& mission, const uav::Terr
 }
 
 int cmdInfo(const Args& args) {
+  args.requireKnown({"hgt"});
   if (!args.has("hgt")) throw uav::Error("info needs --hgt FILE");
   const uav::Terrain t = uav::Terrain::loadHgt(args.get("hgt", ""));
   std::cout << "samples: " << t.cols() << " x " << t.rows() << "\n"
@@ -213,6 +214,7 @@ int cmdInfo(const Args& args) {
 }
 
 int cmdGen(const Args& args) {
+  args.requireKnown({"hgt", "crop", "downsample", "synthetic", "seed", "cell", "max-height", "roughness", "out"});
   if (!args.has("out")) throw uav::Error("gen needs --out FILE.hgt");
   const uav::Terrain t = loadTerrain(args);
   const std::vector<unsigned char> bytes = t.toHgt();
@@ -222,6 +224,7 @@ int cmdGen(const Args& args) {
 }
 
 int cmdBenchmark(const Args& args) {
+  args.requireKnown({"maps", "size", "seed", "rrt-iterations", "agl", "csv"});
   uav::BenchmarkConfig cfg;
   cfg.maps = static_cast<int>(args.integer("maps", 10));
   cfg.exponent = static_cast<int>(args.integer("size", 7));
@@ -240,6 +243,11 @@ int cmdBenchmark(const Args& args) {
 }
 
 int cmdPlan(const Args& args) {
+  args.requireKnown({"hgt", "crop", "downsample", "synthetic", "seed", "cell", "max-height", "roughness",
+                     "start", "start-xy", "goal", "goal-xy", "zones", "circle", "circle-xy", "planner",
+                     "margin", "agl", "max-climb", "max-descent", "climb-weight", "terrain-weight", "max-alt",
+                     "rrt-iterations", "rrt-step", "rrt-seed", "smooth", "ascii", "ascii-width",
+                     "out-wpl", "out-plan", "out-geojson", "out-kml", "out-items"});
   const uav::Terrain terrain = loadTerrain(args);
 
   const uav::ZoneSet zones = loadZones(args, terrain);
