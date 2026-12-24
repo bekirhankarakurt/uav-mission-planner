@@ -1,6 +1,7 @@
 #include "uav/zones.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "uav/common.hpp"
@@ -97,12 +98,16 @@ std::vector<GeoZone> parseGeoJsonZones(const std::string& text) {
 }
 
 void ZoneSet::addCircle(Vec2 center, double radius) {
+  if (!std::isfinite(center.x) || !std::isfinite(center.y)) throw Error("zone: circle centre must be finite");
   if (!(radius > 0.0)) throw Error("zone: circle radius must be positive");
   circles_.push_back({center, radius});
 }
 
 void ZoneSet::addPolygon(std::vector<Vec2> points) {
   if (points.size() < 3) throw Error("zone: polygon needs at least three points");
+  for (const Vec2 p : points) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y)) throw Error("zone: polygon points must be finite");
+  }
   Polygon poly;
   poly.lo = points.front();
   poly.hi = points.front();
