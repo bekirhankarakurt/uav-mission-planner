@@ -13,6 +13,7 @@ Plan terrain-following UAV missions around no-fly zones with A*, Theta* or RRT* 
 - **Plans in 2.5D.** Real SRTM elevation (`.hgt`, 1 and 3 arc-second) or a seeded fractal terrain generator for reproducible tests.
 - **Three planners behind one interface.** Grid A* (8-connected), Theta* (any-angle) and RRT* (continuous, with rewiring), all using a cost model that charges for climbing and for flying over high ground.
 - **Never flies where it should not.** Circular and polygon no-fly zones (GeoJSON), with an optional stand-off margin.
+- **Area surveys.** Covers a polygon with parallel (lawnmower) lines at a given spacing and heading, and refuses to export when a leg touches a no-fly zone.
 - **Terrain-following altitude profile.** Minimum height above ground (AGL) plus climb and descent gradient limits, so a ridge ahead starts a climb early enough.
 - **Ready for the aircraft.** Exports QGroundControl WPL 110, QGroundControl `.plan` (with geofence), a MAVLink-style mission item list, GeoJSON and KML.
 - **Small and dependency-free.** C++17 core with no third-party code; the Python package is a thin pybind11 wrapper with an optional matplotlib plot.
@@ -99,6 +100,10 @@ ctest --test-dir build --output-on-failure
 ./build/uav-plan plan --hgt N47E008.hgt --downsample 4 \
     --start 47.10,8.20 --goal 47.60,8.70 --zones no-fly.geojson --circle 47.30,8.40,1500 \
     --agl 80 --out-plan mission.plan
+
+# survey a polygon with east-west lines at most 60 m apart, 80 m above the ground
+./build/uav-plan survey --synthetic 7 --seed 4 --polygon-xy 500,500,1700,600,1500,1500,600,1300 \
+    --spacing 60 --heading 90 --agl 80 --ascii --out-plan survey.plan
 ```
 
 Prebuilt Linux binaries are attached to each [release](https://github.com/bekirhankarakurt/uav-mission-planner/releases).
@@ -131,7 +136,17 @@ from uav_planner.viz import plot_mission                   # needs matplotlib
 plot_mission(terrain, zones, mp, save="mission.png")
 ```
 
-The Python command line mirrors the C++ one:
+Surveys take the polygon as (x, y) metres; the mission stays empty unless `ok` is true:
+
+```python
+survey = up.plan_survey(terrain, zones, [(500, 500), (1700, 600), (1500, 1500)], spacing_m=60, heading_deg=90)
+if survey.ok:
+    open("survey.plan", "w").write(up.to_qgc_plan(survey.mission, terrain, zones))
+else:
+    print("legs in conflict:", survey.conflicts, "below ceiling:", survey.within_ceiling)
+```
+
+The Python command line mirrors `plan` and `benchmark` of the C++ one:
 
 ```bash
 uav-planner plan --synthetic 7 --seed 4 --smooth --ascii --plot mission.png --out-wpl mission.waypoints
@@ -143,6 +158,7 @@ uav-planner benchmark --maps 10 --size 7
 | Command | Purpose |
 |---|---|
 | `uav-plan plan` | Plan a mission and export it |
+| `uav-plan survey` | Cover a polygon with parallel lines and export the mission |
 | `uav-plan benchmark` | Compare A*, Theta* and RRT* on seeded synthetic maps |
 | `uav-plan gen` | Write a synthetic terrain as an SRTM `.hgt` tile |
 | `uav-plan info --hgt FILE` | Print tile size, origin, elevation range and filled voids |
@@ -169,7 +185,24 @@ Main options of `plan`:
 | `--ascii` | Print an ASCII map | off |
 | `--out-wpl`, `--out-plan`, `--out-geojson`, `--out-kml`, `--out-items` | Output files | |
 
-Exit codes: `0` success, `1` no path found, `2` usage or input error.
+Options of `survey`, in addition to the terrain, zone, `--agl`, `--margin`, `--max-climb`, `--max-descent`, `--max-alt`, `--ascii` and `--out-*` options above:
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--area FILE` | GeoJSON file with exactly one polygon, without holes | |
+| `--polygon LAT,LON,...`, `--polygon-xy X,Y,...` | Polygon corners instead of a file | |
+| `--spacing M` | Largest distance between neighbouring lines | required |
+| `--heading DEG` | Compass direction of the lines (0 north, 90 east) | 0 |
+
+How `survey` behaves:
+
+- Every point of the area is within half a spacing of a line, measured across the lines. Where an edge is slanted, a line runs past it to cover the corner of its strip, so the flight can leave the polygon there.
+- Lines and the turns between them are checked against the no-fly zones, but never rerouted. A conflict lists the legs, writes no files and exits with 1. The same goes for a profile above `--max-alt`.
+- The flight to the first waypoint and back from the last one is not planned or checked.
+- Concave areas work as long as every line crosses them in one piece. Otherwise the command asks for another heading or a divided area. Degenerate and self-intersecting polygons are rejected.
+- Unknown options are errors, so a mistyped zone option cannot be ignored.
+
+Exit codes: `0` success, `1` no path found (`plan`), or a zone conflict or exceeded ceiling (`survey`), `2` usage or input error.
 
 ## Planner comparison
 
@@ -203,7 +236,7 @@ Cost is the planner objective (3D length plus climb and high-ground penalties). 
 
 | Path | Contents |
 |---|---|
-| `include/uav`, `src/` | Core library: `geo`, `json`, `terrain`, `zones`, `planner`, `profile`, `mission`, `export`, `render`, `benchmark` |
+| `include/uav`, `src/` | Core library: `geo`, `json`, `terrain`, `zones`, `planner`, `profile`, `mission`, `survey`, `export`, `render`, `benchmark` |
 | `cli/main.cpp` | The `uav-plan` tool |
 | `python/bindings.cpp` | pybind11 module `uav_planner._core` |
 | `python/uav_planner/` | Python API re-exports, CLI (`cli.py`) and matplotlib plot (`viz.py`) |
@@ -240,7 +273,8 @@ Coordinates inside the planner are metres east / north of the terrain's south-we
 ## Roadmap
 
 - Wind and battery-aware cost models, and a fixed-wing turn-radius constraint.
-- Multi-vehicle and multi-goal (survey) missions.
+- Multi-vehicle and multi-goal missions.
+- Surveys that split concave areas and route around no-fly zones.
 - GeoTIFF and zipped SRTM input, and automatic tile stitching.
 - Takeoff, landing and return-to-launch mission items.
 - Time-based and altitude-band airspace zones.

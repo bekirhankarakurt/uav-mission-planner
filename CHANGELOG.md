@@ -6,7 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- Survey (lawnmower) missions: `uav-plan survey`, `planSurvey` in C++ and `plan_survey` in Python cover a polygon with parallel lines at a given spacing, heading and height above ground. Legs that touch a no-fly zone are reported and nothing is exported.
+
 ### Fixed
+- No-fly zones with NaN or infinite coordinates are rejected. They used to be accepted and then never matched.
 - QGroundControl `.plan` export tags MSL waypoints (global frame) as absolute altitude mode 2. Mode 1 is height above home, so QGC was adding the home elevation on top of the planned MSL altitude. Relative-frame items stay mode 1, terrain-frame items use mode 4, and a mix of frames sets the plan-wide mode to mixed (0).
 
 ## [1.0.0] - 2026-11-05
