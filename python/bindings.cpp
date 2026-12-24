@@ -15,6 +15,7 @@
 #include "uav/planner.hpp"
 #include "uav/profile.hpp"
 #include "uav/render.hpp"
+#include "uav/survey.hpp"
 #include "uav/terrain.hpp"
 #include "uav/zones.hpp"
 
@@ -313,6 +314,33 @@ PYBIND11_MODULE(_core, m) {
         py::arg("planner_config") = PlannerConfig(), py::arg("profile_config") = ProfileConfig(),
         py::arg("rrt") = RrtParams(), py::arg("smooth") = true,
         "Plan, smooth, add the terrain-following altitude profile and build the mission.");
+
+  py::class_<SurveyPlan>(m, "SurveyPlan")
+      .def_readonly("lines", &SurveyPlan::lines)
+      .def_readonly("length_m", &SurveyPlan::length_m)
+      .def_readonly("mission", &SurveyPlan::mission)
+      .def_property_readonly("ok", &SurveyPlan::ok)
+      .def_property_readonly("path", [](const SurveyPlan& p) { return toPairs(p.path); })
+      .def_property_readonly("min_agl", [](const SurveyPlan& p) { return p.profile.min_agl; })
+      .def_property_readonly("within_ceiling", [](const SurveyPlan& p) { return p.profile.within_ceiling; })
+      .def_property_readonly("conflicts", [](const SurveyPlan& p) {
+        std::vector<std::size_t> legs;
+        for (const SurveyConflict& c : p.conflicts) legs.push_back(c.leg);
+        return legs;
+      }, "Indices i of the legs path[i] -> path[i + 1] that touch a no-fly zone.");
+
+  m.def("plan_survey", [](const Terrain& t, const ZoneSet& z, const std::vector<XY>& polygon, double spacing_m,
+                          double heading_deg, double zone_margin_m, const ProfileConfig& prof) {
+    std::vector<Vec2> pts;
+    for (const XY& p : polygon) pts.push_back(toVec(p));
+    SurveyConfig cfg;
+    cfg.spacing_m = spacing_m;
+    cfg.heading_deg = heading_deg;
+    cfg.zone_margin_m = zone_margin_m;
+    return planSurvey(t, z, pts, cfg, prof);
+  }, py::arg("terrain"), py::arg("zones"), py::arg("polygon"), py::arg("spacing_m"), py::arg("heading_deg") = 0.0,
+        py::arg("zone_margin_m") = 0.0, py::arg("profile_config") = ProfileConfig(),
+        "Cover an (x, y) polygon with parallel lines. The mission is empty unless `ok`.");
 
   // ---- export / import -----------------------------------------------------------------------
   m.def("to_wpl", &toWpl, py::arg("mission"));
