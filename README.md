@@ -146,11 +146,18 @@ else:
     print("legs in conflict:", survey.conflicts, "below ceiling:", survey.within_ceiling)
 ```
 
-The Python command line mirrors `plan` and `benchmark` of the C++ one:
+The Python command line mirrors `plan`, `survey` and `benchmark` of the C++ one. `survey` has the same exit codes and also exports nothing on a conflict:
 
 ```bash
 uav-planner plan --synthetic 7 --seed 4 --smooth --ascii --plot mission.png --out-wpl mission.waypoints
+uav-planner survey --synthetic 7 --seed 4 --polygon-xy 500,500,1700,600,1500,1500,600,1300 --spacing 60 --out-plan survey.plan
 uav-planner benchmark --maps 10 --size 7
+```
+
+Write values that start with a minus sign with `=`, for example `--polygon=-33.90,18.40,...`:
+
+```bash
+uav-planner plan --hgt S34E018.hgt --start=-33.90,18.40 --goal=-33.50,18.70
 ```
 
 ## Command line reference

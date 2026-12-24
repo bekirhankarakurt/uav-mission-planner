@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 - Survey (lawnmower) missions: `uav-plan survey`, `planSurvey` in C++ and `plan_survey` in Python cover a polygon with parallel lines at a given spacing, heading and height above ground. Legs that touch a no-fly zone are reported and nothing is exported.
+- `uav-planner survey` in the Python command line, with the same conflict and ceiling behaviour as `uav-plan survey`, and `parse_geojson_area` in Python (`parseGeoJsonArea` in C++).
 
 ### Fixed
 - `uav-plan plan`, `benchmark`, `gen` and `info` reject unknown options with exit code 2. They used to ignore them, so a mistyped no-fly zone option produced a mission without that zone.

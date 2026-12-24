@@ -1,4 +1,4 @@
-"""Command line interface: ``uav-planner plan | benchmark``."""
+"""Command line interface: ``uav-planner plan | survey | benchmark``."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from . import (
     PLANNERS,
+    Mission,
     PlannerConfig,
     PlannerError,
     ProfileConfig,
@@ -18,7 +19,9 @@ from . import (
     __version__,
     benchmark_csv,
     benchmark_markdown,
+    parse_geojson_area,
     plan_mission,
+    plan_survey,
     render_ascii,
     run_benchmark,
     to_geojson,
@@ -29,14 +32,45 @@ from . import (
 )
 
 
-def _floats(text: str, count: int, name: str) -> Tuple[float, ...]:
+def _numbers(text: str, name: str) -> Tuple[float, ...]:
     try:
-        values = tuple(float(part) for part in text.split(","))
+        return tuple(float(part) for part in text.split(","))
     except ValueError:
         raise argparse.ArgumentTypeError(f"--{name}: expected numbers separated by commas") from None
+
+
+def _floats(text: str, count: int, name: str) -> Tuple[float, ...]:
+    values = _numbers(text, name)
     if len(values) != count:
         raise argparse.ArgumentTypeError(f"--{name}: expected {count} comma-separated numbers")
     return values
+
+
+def _add_mission_options(p: argparse.ArgumentParser) -> None:
+    """Options shared by ``plan`` and ``survey``."""
+    terrain = p.add_argument_group("terrain")
+    terrain.add_argument("--hgt", help="SRTM .hgt tile (file name like N47E008.hgt)")
+    terrain.add_argument("--downsample", type=int, default=1, help="keep every Nth sample of an .hgt tile")
+    terrain.add_argument("--synthetic", type=int, default=7, metavar="EXP", help="synthetic map of 2^EXP+1 cells")
+    terrain.add_argument("--seed", type=int, default=1)
+    terrain.add_argument("--cell", type=float, default=30.0, help="synthetic cell size in metres")
+    terrain.add_argument("--max-height", type=float, default=1500.0)
+    zones = p.add_argument_group("no-fly zones")
+    zones.add_argument("--zones", action="append", default=[], help="GeoJSON no-fly zones (repeatable)")
+    zones.add_argument("--circle", action="append", default=[], metavar="LAT,LON,R")
+    zones.add_argument("--circle-xy", action="append", default=[], metavar="X,Y,R")
+    profile = p.add_argument_group("clearance and gradients")
+    profile.add_argument("--agl", type=float, default=50.0, help="minimum height above ground (m)")
+    profile.add_argument("--margin", type=float, default=0.0, help="stand-off distance around zones (m)")
+    profile.add_argument("--max-climb", type=float, default=0.35)
+    profile.add_argument("--max-descent", type=float, default=0.35)
+    out = p.add_argument_group("output")
+    out.add_argument("--out-wpl")
+    out.add_argument("--out-plan")
+    out.add_argument("--out-geojson")
+    out.add_argument("--out-kml")
+    out.add_argument("--out-items")
+    out.add_argument("--ascii", action="store_true", help="print an ASCII map")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,38 +79,29 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("plan", help="plan a mission and export it")
-    terrain = p.add_argument_group("terrain")
-    terrain.add_argument("--hgt", help="SRTM .hgt tile (file name like N47E008.hgt)")
-    terrain.add_argument("--downsample", type=int, default=1, help="keep every Nth sample of an .hgt tile")
-    terrain.add_argument("--synthetic", type=int, default=7, metavar="EXP", help="synthetic map of 2^EXP+1 cells")
-    terrain.add_argument("--seed", type=int, default=1)
-    terrain.add_argument("--cell", type=float, default=30.0, help="synthetic cell size in metres")
-    terrain.add_argument("--max-height", type=float, default=1500.0)
-    zones = p.add_argument_group("zones and endpoints")
-    zones.add_argument("--zones", action="append", default=[], help="GeoJSON no-fly zones (repeatable)")
-    zones.add_argument("--circle", action="append", default=[], metavar="LAT,LON,R")
-    zones.add_argument("--circle-xy", action="append", default=[], metavar="X,Y,R")
-    zones.add_argument("--start", metavar="LAT,LON")
-    zones.add_argument("--goal", metavar="LAT,LON")
-    zones.add_argument("--start-xy", metavar="X,Y")
-    zones.add_argument("--goal-xy", metavar="X,Y")
+    _add_mission_options(p)
+    ends = p.add_argument_group("endpoints")
+    ends.add_argument("--start", metavar="LAT,LON")
+    ends.add_argument("--goal", metavar="LAT,LON")
+    ends.add_argument("--start-xy", metavar="X,Y")
+    ends.add_argument("--goal-xy", metavar="X,Y")
     planning = p.add_argument_group("planning")
     planning.add_argument("--planner", choices=PLANNERS, default="thetastar")
-    planning.add_argument("--agl", type=float, default=50.0, help="minimum height above ground (m)")
-    planning.add_argument("--margin", type=float, default=0.0, help="stand-off distance around zones (m)")
-    planning.add_argument("--max-climb", type=float, default=0.35)
-    planning.add_argument("--max-descent", type=float, default=0.35)
     planning.add_argument("--rrt-iterations", type=int, default=3000)
     planning.add_argument("--smooth", action="store_true", help="shortcut the path with line-of-sight checks")
-    out = p.add_argument_group("output")
-    out.add_argument("--out-wpl")
-    out.add_argument("--out-plan")
-    out.add_argument("--out-geojson")
-    out.add_argument("--out-kml")
-    out.add_argument("--out-items")
+    out = p.add_argument_group("plot")
     out.add_argument("--plot", metavar="IMAGE", help="save a matplotlib figure (needs the 'plot' extra)")
     out.add_argument("--show", action="store_true", help="open an interactive matplotlib window")
-    out.add_argument("--ascii", action="store_true", help="print an ASCII map")
+
+    v = sub.add_parser("survey", help="cover a polygon with parallel lines and export the mission")
+    _add_mission_options(v)
+    area = v.add_argument_group("survey", "exactly one of --area, --polygon and --polygon-xy is needed")
+    area.add_argument("--area", action="append", default=[], metavar="FILE", help="GeoJSON file with one polygon")
+    area.add_argument("--polygon", action="append", default=[], metavar="LAT,LON,...", help="polygon corners")
+    area.add_argument("--polygon-xy", action="append", default=[], metavar="X,Y,...", help="same, in map metres")
+    area.add_argument("--spacing", type=float, required=True, help="largest distance between lines (m)")
+    area.add_argument("--heading", type=float, default=0.0, help="compass direction of the lines (degrees)")
+    area.add_argument("--max-alt", type=float, default=0.0, help="MSL ceiling (m), 0 for none")
 
     b = sub.add_parser("benchmark", help="compare A*, Theta* and RRT* on seeded synthetic maps")
     b.add_argument("--maps", type=int, default=10)
@@ -108,8 +133,7 @@ def _write(path: str, text: str) -> None:
     Path(path).write_text(text, encoding="utf-8")
 
 
-def _cmd_plan(args: argparse.Namespace) -> int:
-    terrain = _load_terrain(args)
+def _load_zones(args: argparse.Namespace, terrain: Terrain) -> Zones:
     zones = Zones()
     for name in args.zones:
         extra = Zones.from_geojson(Path(name).read_text(encoding="utf-8"), terrain)
@@ -123,7 +147,25 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     for text in args.circle_xy:
         x, y, r = _floats(text, 3, "circle-xy")
         zones.add_circle_xy(x, y, r)
+    return zones
 
+
+def _write_exports(args: argparse.Namespace, mission: Mission, terrain: Terrain, zones: Zones) -> None:
+    if args.out_wpl:
+        _write(args.out_wpl, to_wpl(mission))
+    if args.out_plan:
+        _write(args.out_plan, to_qgc_plan(mission, terrain, zones))
+    if args.out_geojson:
+        _write(args.out_geojson, to_geojson(mission, terrain, zones))
+    if args.out_kml:
+        _write(args.out_kml, to_kml(mission, terrain, zones))
+    if args.out_items:
+        _write(args.out_items, to_mavlink_items_json(mission))
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    terrain = _load_terrain(args)
+    zones = _load_zones(args, terrain)
     start = _point(terrain, args.start, args.start_xy, 0.08, "start")
     goal = _point(terrain, args.goal, args.goal_xy, 0.92, "goal")
     mp = plan_mission(
@@ -157,16 +199,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         f"max descent gradient {mp.max_descent:.2f}, {len(mp.mission.items)} waypoints"
     )
 
-    if args.out_wpl:
-        _write(args.out_wpl, to_wpl(mp.mission))
-    if args.out_plan:
-        _write(args.out_plan, to_qgc_plan(mp.mission, terrain, zones))
-    if args.out_geojson:
-        _write(args.out_geojson, to_geojson(mp.mission, terrain, zones))
-    if args.out_kml:
-        _write(args.out_kml, to_kml(mp.mission, terrain, zones))
-    if args.out_items:
-        _write(args.out_items, to_mavlink_items_json(mp.mission))
+    _write_exports(args, mp.mission, terrain, zones)
     if args.ascii:
         print()
         print(render_ascii(terrain, zones, mp.path, start, goal), end="")
@@ -174,6 +207,61 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         from .viz import plot_mission
 
         plot_mission(terrain, zones, mp, start=start, goal=goal, save=args.plot, show=args.show)
+    return 0
+
+
+def _survey_polygon(args: argparse.Namespace, terrain: Terrain) -> List[Tuple[float, float]]:
+    if len(args.area) + len(args.polygon) + len(args.polygon_xy) != 1:
+        raise argparse.ArgumentTypeError("survey needs exactly one of --area, --polygon and --polygon-xy")
+    if args.area:
+        corners = parse_geojson_area(Path(args.area[0]).read_text(encoding="utf-8"))
+        return [terrain.to_xy(lat, lon) for lat, lon in corners]
+    name = "polygon" if args.polygon else "polygon-xy"
+    values = _numbers((args.polygon or args.polygon_xy)[0], name)
+    if len(values) % 2:
+        raise argparse.ArgumentTypeError(f"--{name}: expected pairs of comma-separated numbers")
+    pairs = list(zip(values[::2], values[1::2]))
+    return [terrain.to_xy(lat, lon) for lat, lon in pairs] if args.polygon else pairs
+
+
+def _cmd_survey(args: argparse.Namespace) -> int:
+    terrain = _load_terrain(args)
+    zones = _load_zones(args, terrain)
+    sp = plan_survey(
+        terrain,
+        zones,
+        _survey_polygon(args, terrain),
+        spacing_m=args.spacing,
+        heading_deg=args.heading,
+        zone_margin_m=args.margin,
+        profile_config=ProfileConfig(
+            agl_m=args.agl,
+            max_climb_gradient=args.max_climb,
+            max_descent_gradient=args.max_descent,
+            max_altitude_m=args.max_alt,
+        ),
+    )
+    print(
+        f"survey:   {sp.lines} lines, {args.spacing:.1f} m spacing, heading {args.heading:.1f} deg, "
+        f"{sp.length_m:.1f} m horizontal"
+    )
+    if args.ascii:
+        print(render_ascii(terrain, zones, sp.path, sp.path[0], sp.path[-1]), end="")
+    if sp.conflicts:
+        print(
+            f"status:   conflict, {len(sp.conflicts)} of {len(sp.path) - 1} legs touch a no-fly zone; "
+            "nothing exported"
+        )
+        for leg in sp.conflicts:
+            (lat0, lon0), (lat1, lon1) = (terrain.to_latlon(*p) for p in sp.path[leg : leg + 2])
+            print(f"  leg {leg + 1}: {lat0:.6f},{lon0:.6f} -> {lat1:.6f},{lon1:.6f}")
+        return 1
+    if not sp.ok:
+        print("status:   the profile exceeds the altitude ceiling; nothing exported")
+        return 1
+    print("status:   ok")
+    print(f"altitude: min AGL {sp.min_agl:.2f} m, {len(sp.mission.items)} waypoints")
+    _write_exports(args, sp.mission, terrain, zones)
     return 0
 
 
@@ -194,8 +282,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.command == "plan":
             return _cmd_plan(args)
+        if args.command == "survey":
+            return _cmd_survey(args)
         return _cmd_benchmark(args)
-    except (PlannerError, OSError, argparse.ArgumentTypeError, ImportError) as exc:
+    except (PlannerError, OSError, argparse.ArgumentTypeError, ImportError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
