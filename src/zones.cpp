@@ -99,6 +99,15 @@ std::vector<GeoZone> parseGeoJsonZones(const std::string& text) {
   return out;
 }
 
+std::vector<LatLon> parseGeoJsonArea(const std::string& text) {
+  std::vector<GeoZone> shapes = parseGeoJsonZones(text);
+  if (shapes.size() != 1 || shapes.front().kind != GeoZone::Kind::Polygon) {
+    throw Error("area: expected exactly one polygon");
+  }
+  if (shapes.front().holes != 0) throw Error("area: polygon must not have holes; pass them as no-fly zones");
+  return std::move(shapes.front().ring);
+}
+
 void ZoneSet::addCircle(Vec2 center, double radius) {
   if (!std::isfinite(center.x) || !std::isfinite(center.y)) throw Error("zone: circle centre must be finite");
   if (!(radius > 0.0)) throw Error("zone: circle radius must be positive");
