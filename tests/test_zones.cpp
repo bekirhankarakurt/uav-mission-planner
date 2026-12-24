@@ -1,3 +1,4 @@
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,12 @@ TEST(invalid_zones_are_rejected) {
   ZoneSet z;
   CHECK_THROWS(z.addCircle(Vec2(0, 0), 0.0));
   CHECK_THROWS(z.addPolygon({Vec2(0, 0), Vec2(1, 1)}));
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  CHECK_THROWS(z.addCircle(Vec2(nan, 0), 10.0));
+  CHECK_THROWS(z.addCircle(Vec2(0, inf), 10.0));
+  CHECK_THROWS(z.addCircle(Vec2(0, 0), nan));
+  CHECK_THROWS(z.addPolygon({Vec2(0, 0), Vec2(1, nan), Vec2(1, 1)}));
   CHECK(z.empty());
 }
 
