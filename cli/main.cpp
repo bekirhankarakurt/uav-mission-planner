@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
@@ -52,10 +53,12 @@ const char* kUsage =
     "  --max-alt M             MSL ceiling\n"
     "  --rrt-iterations N --rrt-step M --rrt-seed N\n"
     "  --smooth                shortcut the path with line-of-sight checks\n"
+    "  --takeoff               start with a takeoff item instead of a plain waypoint\n"
+    "  --end none|land|rtl     land at the last waypoint, or return to launch (none)\n"
     "  --ascii [--ascii-width N]   print an ASCII map\n"
     "  --out-wpl F --out-plan F --out-geojson F --out-kml F --out-items F\n"
     "\n"
-    "Survey (also takes the zone, --agl, --margin, climb, --max-alt, --ascii and --out options):\n"
+    "Survey (also takes the zone, --agl, --margin, climb, --max-alt, --takeoff, --end, --ascii and --out options):\n"
     "  --area FILE             GeoJSON file with one polygon\n"
     "  --polygon LAT,LON,...   | --polygon-xy X,Y,...   polygon corners\n"
     "  --spacing M             largest distance between lines (required)\n"
@@ -66,7 +69,7 @@ const char* kUsage =
 class Args {
  public:
   Args(int argc, char** argv, int first) {
-    static const std::set<std::string> kFlags = {"smooth", "ascii", "csv", "help"};
+    static const std::set<std::string> kFlags = {"smooth", "ascii", "csv", "help", "takeoff"};
     for (int i = first; i < argc; ++i) {
       const std::string tok = argv[i];
       if (tok.rfind("--", 0) != 0) throw uav::Error("unexpected argument '" + tok + "'");
@@ -192,6 +195,33 @@ uav::ProfileConfig profileConfig(const Args& args) {
   return prof;
 }
 
+uav::EndpointConfig endpointConfig(const Args& args) {
+  uav::EndpointConfig ends;
+  ends.takeoff = args.has("takeoff");
+  ends.end = uav::parseMissionEnd(args.get("end", "none"));
+  ends.zone_margin_m = args.number("margin", ends.zone_margin_m);
+  return ends;
+}
+
+/// Add the takeoff and end items and report the return leg. False when it cannot be flown.
+bool applyEndpoints(uav::Mission& mission, const uav::Terrain& terrain, const uav::ZoneSet& zones,
+                    const uav::EndpointConfig& ends, const uav::ProfileConfig& prof) {
+  const uav::EndpointResult res = uav::addEndpoints(mission, terrain, zones, ends, prof);
+  if (!res.return_clear) {
+    std::cout << "return:   the straight line back to launch touches a no-fly zone; nothing exported\n";
+    return false;
+  }
+  if (!res.within_ceiling) {
+    std::cout << "return:   the way back to launch exceeds the altitude ceiling; nothing exported\n";
+    return false;
+  }
+  if (ends.end == uav::MissionEnd::ReturnToLaunch) {
+    std::cout << std::setprecision(0) << "return:   set the autopilot return altitude to at least "
+              << std::ceil(res.return_alt_m - mission.homeAlt) << " m above home\n";
+  }
+  return true;
+}
+
 void writeExports(const Args& args, const uav::Mission& mission, const uav::Terrain& terrain,
                   const uav::ZoneSet& zones) {
   if (args.has("out-wpl")) writeFile(args.get("out-wpl", ""), uav::toWpl(mission));
@@ -246,7 +276,8 @@ int cmdPlan(const Args& args) {
   args.requireKnown({"hgt", "crop", "downsample", "synthetic", "seed", "cell", "max-height", "roughness",
                      "start", "start-xy", "goal", "goal-xy", "zones", "circle", "circle-xy", "planner",
                      "margin", "agl", "max-climb", "max-descent", "climb-weight", "terrain-weight", "max-alt",
-                     "rrt-iterations", "rrt-step", "rrt-seed", "smooth", "ascii", "ascii-width",
+                     "rrt-iterations", "rrt-step", "rrt-seed", "smooth", "takeoff", "end", "ascii",
+                     "ascii-width",
                      "out-wpl", "out-plan", "out-geojson", "out-kml", "out-items"});
   const uav::Terrain terrain = loadTerrain(args);
 
@@ -271,13 +302,14 @@ int cmdPlan(const Args& args) {
   pc.climb_weight = args.number("climb-weight", pc.climb_weight);
   pc.terrain_weight = args.number("terrain-weight", pc.terrain_weight);
   const uav::ProfileConfig prof = profileConfig(args);
+  const uav::EndpointConfig ends = endpointConfig(args);
   uav::RrtParams rrt;
   rrt.max_iterations = static_cast<std::size_t>(args.integer("rrt-iterations", static_cast<long>(rrt.max_iterations)));
   rrt.step_m = args.number("rrt-step", rrt.step_m);
   rrt.seed = static_cast<std::uint64_t>(args.integer("rrt-seed", args.integer("seed", 1)));
 
   const uav::PlannerKind kind = uav::parsePlannerKind(args.get("planner", "thetastar"));
-  const uav::MissionPlan mp = uav::planMission(terrain, zones, start, goal, kind, pc, prof, rrt, args.has("smooth"));
+  uav::MissionPlan mp = uav::planMission(terrain, zones, start, goal, kind, pc, prof, rrt, args.has("smooth"));
 
   std::cout << std::fixed;
   std::cout << "terrain:  " << terrain.cols() << "x" << terrain.rows() << " cells, " << std::setprecision(1)
@@ -297,6 +329,7 @@ int cmdPlan(const Args& args) {
             << mp.profile.max_climb << ", max descent gradient " << mp.profile.max_descent << ", "
             << mp.mission.items.size() << " waypoints\n";
   if (!mp.profile.within_ceiling) std::cout << "warning:  profile exceeds the altitude ceiling\n";
+  if (!applyEndpoints(mp.mission, terrain, zones, ends, prof)) return 1;
 
   writeExports(args, mp.mission, terrain, zones);
 
@@ -331,7 +364,8 @@ std::vector<uav::Vec2> surveyPolygon(const Args& args, const uav::Terrain& terra
 int cmdSurvey(const Args& args) {
   args.requireKnown({"hgt", "crop", "downsample", "synthetic", "seed", "cell", "max-height", "roughness",
                      "area", "polygon", "polygon-xy", "spacing", "heading", "zones", "circle", "circle-xy",
-                     "margin", "agl", "max-climb", "max-descent", "max-alt", "ascii", "ascii-width",
+                     "margin", "agl", "max-climb", "max-descent", "max-alt", "takeoff", "end", "ascii",
+                     "ascii-width",
                      "out-wpl", "out-plan", "out-geojson", "out-kml", "out-items"});
   if (!args.has("spacing")) throw uav::Error("survey needs --spacing M");
   const uav::Terrain terrain = loadTerrain(args);
@@ -340,7 +374,9 @@ int cmdSurvey(const Args& args) {
   sc.spacing_m = args.number("spacing", sc.spacing_m);
   sc.heading_deg = args.number("heading", sc.heading_deg);
   sc.zone_margin_m = args.number("margin", sc.zone_margin_m);
-  const uav::SurveyPlan sp = uav::planSurvey(terrain, zones, surveyPolygon(args, terrain), sc, profileConfig(args));
+  const uav::ProfileConfig prof = profileConfig(args);
+  const uav::EndpointConfig ends = endpointConfig(args);
+  uav::SurveyPlan sp = uav::planSurvey(terrain, zones, surveyPolygon(args, terrain), sc, prof);
 
   std::cout << std::fixed << std::setprecision(1) << "survey:   " << sp.lines << " lines, " << sc.spacing_m
             << " m spacing, heading " << sc.heading_deg << " deg, " << sp.length_m << " m horizontal\n";
@@ -367,6 +403,7 @@ int cmdSurvey(const Args& args) {
             << std::setprecision(2) << "altitude: min AGL " << sp.profile.min_agl << " m, max climb gradient "
             << sp.profile.max_climb << ", max descent gradient " << sp.profile.max_descent << ", "
             << sp.mission.items.size() << " waypoints\n";
+  if (!applyEndpoints(sp.mission, terrain, zones, ends, prof)) return 1;
   writeExports(args, sp.mission, terrain, zones);
   return 0;
 }

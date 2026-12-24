@@ -106,10 +106,14 @@ constexpr int kMavFrameGlobalTerrainAltInt = 11;
 }
 
 [[nodiscard]] int qgcGlobalAltitudeMode(const Mission& mission) {
-  if (mission.items.empty()) return kQgcAltAbsolute;
-  const int mode = qgcAltitudeMode(mission.items.front().frame);
+  bool found = false;
+  int mode = kQgcAltAbsolute;
   for (const MissionItem& it : mission.items) {
-    if (qgcAltitudeMode(it.frame) != mode) return kQgcAltMixed;
+    if (it.frame == kMavFrameMission) continue;  // no altitude
+    const int itemMode = qgcAltitudeMode(it.frame);
+    if (found && itemMode != mode) return kQgcAltMixed;
+    mode = itemMode;
+    found = true;
   }
   return mode;
 }
@@ -230,9 +234,11 @@ std::string toQgcPlan(const Mission& mission, const Terrain& terrain, const Zone
   for (std::size_t i = 0; i < mission.items.size(); ++i) {
     const MissionItem& it = mission.items[i];
     Value item = Value::makeObject();
-    item.set("AMSLAltAboveTerrain", Value::makeNull());
-    item.set("Altitude", num(it.alt));
-    item.set("AltitudeMode", num(qgcAltitudeMode(it.frame)));
+    if (it.frame != kMavFrameMission) {
+      item.set("AMSLAltAboveTerrain", Value::makeNull());
+      item.set("Altitude", num(it.alt));
+      item.set("AltitudeMode", num(qgcAltitudeMode(it.frame)));
+    }
     item.set("autoContinue", Value::makeBool(it.autocontinue));
     item.set("command", num(it.command));
     item.set("doJumpId", num(static_cast<double>(i + 1)));
@@ -343,7 +349,9 @@ std::string toGeoJson(const Mission& mission, const Terrain& terrain, const Zone
   Value geom = Value::makeObject();
   geom.set("type", Value::makeString("LineString"));
   Value coords = Value::makeArray();
-  for (const MissionItem& it : mission.items) coords.push(lonLatAlt(it.lat, it.lon, it.alt));
+  for (const MissionItem& it : mission.items) {
+    if (it.frame != kMavFrameMission) coords.push(lonLatAlt(it.lat, it.lon, it.alt));
+  }
   geom.set("coordinates", coords);
   pathFeature.set("geometry", geom);
   features.push(pathFeature);
@@ -385,6 +393,7 @@ std::string toKml(const Mission& mission, const Terrain& terrain, const ZoneSet&
   out += "<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document>\n<name>UAV mission</name>\n";
   out += "<Placemark>\n<name>Flight path</name>\n<LineString>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>\n";
   for (const MissionItem& it : mission.items) {
+    if (it.frame == kMavFrameMission) continue;
     out += fixed(it.lon, 8) + "," + fixed(it.lat, 8) + "," + fixed(it.alt, 2) + "\n";
   }
   out += "</coordinates>\n</LineString>\n</Placemark>\n";
