@@ -200,7 +200,8 @@ How `survey` behaves:
 - Lines and the turns between them are checked against the no-fly zones, but never rerouted. A conflict lists the legs, writes no files and exits with 1. The same goes for a profile above `--max-alt`.
 - The flight to the first waypoint and back from the last one is not planned or checked.
 - Concave areas work as long as every line crosses them in one piece. Otherwise the command asks for another heading or a divided area. Degenerate and self-intersecting polygons are rejected.
-- Unknown options are errors, so a mistyped zone option cannot be ignored.
+
+Every command rejects options it does not know, so a mistyped zone option cannot be ignored.
 
 Exit codes: `0` success, `1` no path found (`plan`), or a zone conflict or exceeded ceiling (`survey`), `2` usage or input error.
 
