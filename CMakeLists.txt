@@ -62,7 +62,7 @@ endif()
 
 if(UAV_BUILD_TESTS)
   enable_testing()
-  foreach(name geo json terrain zones planners profile survey export benchmark)
+  foreach(name geo json terrain zones planners profile mission survey export benchmark)
     add_executable(test_${name} tests/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE uavcore)
     uav_set_warnings(test_${name})
@@ -89,6 +89,16 @@ if(UAV_BUILD_TESTS)
     add_test(NAME cli_survey_holes COMMAND uav-plan survey --synthetic 6 --spacing 100
              --area ${CMAKE_CURRENT_BINARY_DIR}/holes.geojson)
     set_tests_properties(cli_survey_holes PROPERTIES PASS_REGULAR_EXPRESSION "must not have holes")
+    set(rtl_args plan --synthetic 6 --seed 3 --start-xy 300,960 --goal-xy 1600,960 --takeoff --end rtl)
+    add_test(NAME cli_rtl COMMAND uav-plan ${rtl_args} --out-plan rtl.plan --out-wpl rtl.waypoints)
+    set_tests_properties(cli_rtl PROPERTIES PASS_REGULAR_EXPRESSION "return altitude to at least [0-9]+ m above home")
+    add_test(NAME cli_rtl_blocked COMMAND uav-plan ${rtl_args} --circle-xy 960,960,200)
+    set_tests_properties(cli_rtl_blocked PROPERTIES PASS_REGULAR_EXPRESSION "back to launch touches a no-fly zone")
+    add_test(NAME cli_rtl_blocked_fails COMMAND uav-plan ${rtl_args} --circle-xy 960,960,200)
+    set_tests_properties(cli_rtl_blocked_fails PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME cli_survey_land COMMAND uav-plan ${survey_args} --takeoff --end land)
+    add_test(NAME cli_bad_end COMMAND uav-plan ${survey_args} --end hover)
+    set_tests_properties(cli_bad_end PROPERTIES PASS_REGULAR_EXPRESSION "unknown mission end 'hover'")
     # Every subcommand takes all of its own options and rejects any other one.
     add_test(NAME cli_gen COMMAND uav-plan gen --synthetic 6 --seed 3 --cell 30 --max-height 1200 --roughness 0.5
              --out N47E008.hgt)
@@ -102,7 +112,7 @@ if(UAV_BUILD_TESTS)
              --zones ${CMAKE_CURRENT_BINARY_DIR}/area.geojson --circle 47.25,8.25,500 --circle-xy 20000,1000,100
              --planner astar --margin 10 --agl 60 --max-climb 0.4 --max-descent 0.4 --climb-weight 1
              --terrain-weight 0.2 --max-alt 9000 --rrt-iterations 500 --rrt-step 100 --rrt-seed 2 --smooth
-             --ascii --ascii-width 40 --out-wpl all.waypoints --out-plan all.plan --out-geojson all.geojson
+             --takeoff --end land --ascii --ascii-width 40 --out-wpl all.waypoints --out-plan all.plan --out-geojson all.geojson
              --out-kml all.kml --out-items all.json)
     add_test(NAME cli_bench_all_options COMMAND uav-plan benchmark --maps 1 --size 5 --seed 1 --rrt-iterations 300
              --agl 40 --csv)
