@@ -4,6 +4,36 @@
 
 namespace uav {
 
+namespace {
+
+double cross(Vec2 a, Vec2 b, Vec2 c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+
+bool properIntersect(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+  const double d1 = cross(c, d, a);
+  const double d2 = cross(c, d, b);
+  const double d3 = cross(a, b, c);
+  const double d4 = cross(a, b, d);
+  return ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+         ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0));
+}
+
+}  // namespace
+
+double pointSegmentDistance(Vec2 p, Vec2 a, Vec2 b) {
+  const Vec2 ab = b - a;
+  const double len2 = ab.x * ab.x + ab.y * ab.y;
+  if (len2 <= 0.0) return distance(p, a);
+  const Vec2 ap = p - a;
+  const double t = std::clamp((ap.x * ab.x + ap.y * ab.y) / len2, 0.0, 1.0);
+  return distance(p, a + ab * t);
+}
+
+double segmentDistance(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+  if (properIntersect(a, b, c, d)) return 0.0;
+  return std::min(std::min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d)),
+                  std::min(pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b)));
+}
+
 double haversine(LatLon a, LatLon b) {
   const double p1 = deg2rad(a.lat);
   const double p2 = deg2rad(b.lat);

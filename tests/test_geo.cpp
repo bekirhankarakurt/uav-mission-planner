@@ -62,4 +62,13 @@ TEST(enu_round_trip) {
   CHECK_NEAR(alt, 250.0, 1e-4);
 }
 
+TEST(segment_distances) {
+  CHECK_NEAR(pointSegmentDistance(Vec2(5, 3), Vec2(0, 0), Vec2(10, 0)), 3.0, 1e-12);
+  CHECK_NEAR(pointSegmentDistance(Vec2(13, 4), Vec2(0, 0), Vec2(10, 0)), 5.0, 1e-12);
+  CHECK_NEAR(pointSegmentDistance(Vec2(3, 4), Vec2(0, 0), Vec2(0, 0)), 5.0, 1e-12);
+  CHECK_NEAR(segmentDistance(Vec2(0, 0), Vec2(10, 10), Vec2(0, 10), Vec2(10, 0)), 0.0, 1e-12);
+  CHECK_NEAR(segmentDistance(Vec2(0, 0), Vec2(10, 0), Vec2(5, 0), Vec2(20, 0)), 0.0, 1e-12);
+  CHECK_NEAR(segmentDistance(Vec2(0, 0), Vec2(10, 0), Vec2(0, 7), Vec2(10, 7)), 7.0, 1e-12);
+}
+
 TEST_MAIN()
