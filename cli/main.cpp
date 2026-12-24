@@ -15,6 +15,7 @@
 #include "uav/export.hpp"
 #include "uav/mission.hpp"
 #include "uav/render.hpp"
+#include "uav/survey.hpp"
 #include "uav/terrain.hpp"
 #include "uav/zones.hpp"
 
@@ -25,12 +26,13 @@ const char* kUsage =
     "\n"
     "Usage:\n"
     "  uav-plan plan [options]        plan a mission and export it\n"
+    "  uav-plan survey [options]      cover a polygon with parallel lines and export the mission\n"
     "  uav-plan benchmark [options]   compare A*, Theta* and RRT* on seeded synthetic maps\n"
     "  uav-plan gen [options]         write a synthetic terrain as an SRTM .hgt tile\n"
     "  uav-plan info --hgt FILE       print tile statistics\n"
     "  uav-plan --help | --version\n"
     "\n"
-    "Terrain (plan, gen):\n"
+    "Terrain (plan, survey, gen):\n"
     "  --hgt FILE              SRTM .hgt tile (name like N47E008.hgt)\n"
     "  --crop X0,Y0,W,H        crop window in cells        --downsample N   keep every Nth sample\n"
     "  --synthetic EXP         synthetic map of 2^EXP+1 cells per side (default 7)\n"
@@ -52,6 +54,12 @@ const char* kUsage =
     "  --smooth                shortcut the path with line-of-sight checks\n"
     "  --ascii [--ascii-width N]   print an ASCII map\n"
     "  --out-wpl F --out-plan F --out-geojson F --out-kml F --out-items F\n"
+    "\n"
+    "Survey (also takes the zone, --agl, --margin, climb, --max-alt, --ascii and --out options):\n"
+    "  --area FILE             GeoJSON file with one polygon\n"
+    "  --polygon LAT,LON,...   | --polygon-xy X,Y,...   polygon corners\n"
+    "  --spacing M             largest distance between lines (required)\n"
+    "  --heading DEG           compass direction of the lines (0)\n"
     "\n"
     "Benchmark: --maps N (10) --size EXP (7) --seed N (1) --rrt-iterations N (3000) --csv\n";
 
@@ -87,6 +95,12 @@ class Args {
     return has(name) ? static_cast<long>(toNumber(get(name, ""), name)) : def;
   }
 
+  void requireKnown(const std::set<std::string>& known) const {
+    for (const auto& opt : opts_) {
+      if (known.count(opt.first) == 0) throw uav::Error("unknown option --" + opt.first);
+    }
+  }
+
   static double toNumber(const std::string& s, const std::string& what) {
     char* end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
@@ -98,11 +112,16 @@ class Args {
   std::map<std::string, std::vector<std::string>> opts_;
 };
 
-std::vector<double> parseList(const std::string& s, std::size_t expected, const std::string& what) {
+std::vector<double> parseNumbers(const std::string& s, const std::string& what) {
   std::vector<double> out;
   std::stringstream ss(s);
   std::string part;
   while (std::getline(ss, part, ',')) out.push_back(Args::toNumber(part, what));
+  return out;
+}
+
+std::vector<double> parseList(const std::string& s, std::size_t expected, const std::string& what) {
+  std::vector<double> out = parseNumbers(s, what);
   if (out.size() != expected) {
     throw uav::Error("--" + what + " expects " + std::to_string(expected) + " comma-separated numbers");
   }
@@ -140,6 +159,46 @@ uav::Terrain loadTerrain(const Args& args) {
   sp.max_height_m = args.number("max-height", sp.max_height_m);
   sp.roughness = args.number("roughness", sp.roughness);
   return uav::Terrain::synthetic(sp);
+}
+
+uav::ZoneSet loadZones(const Args& args, const uav::Terrain& terrain) {
+  std::vector<uav::GeoZone> geo;
+  for (const std::string& file : args.all("zones")) {
+    const auto z = uav::parseGeoJsonZones(readFile(file));
+    geo.insert(geo.end(), z.begin(), z.end());
+  }
+  for (const std::string& c : args.all("circle")) {
+    const auto v = parseList(c, 3, "circle");
+    uav::GeoZone z;
+    z.kind = uav::GeoZone::Kind::Circle;
+    z.center = uav::LatLon(v[0], v[1]);
+    z.radiusM = v[2];
+    geo.push_back(z);
+  }
+  uav::ZoneSet zones = uav::ZoneSet::fromGeo(geo, terrain);
+  for (const std::string& c : args.all("circle-xy")) {
+    const auto v = parseList(c, 3, "circle-xy");
+    zones.addCircle(uav::Vec2(v[0], v[1]), v[2]);
+  }
+  return zones;
+}
+
+uav::ProfileConfig profileConfig(const Args& args) {
+  uav::ProfileConfig prof;
+  prof.agl_m = args.number("agl", prof.agl_m);
+  prof.max_climb_gradient = args.number("max-climb", prof.max_climb_gradient);
+  prof.max_descent_gradient = args.number("max-descent", prof.max_descent_gradient);
+  prof.max_altitude_m = args.number("max-alt", prof.max_altitude_m);
+  return prof;
+}
+
+void writeExports(const Args& args, const uav::Mission& mission, const uav::Terrain& terrain,
+                  const uav::ZoneSet& zones) {
+  if (args.has("out-wpl")) writeFile(args.get("out-wpl", ""), uav::toWpl(mission));
+  if (args.has("out-plan")) writeFile(args.get("out-plan", ""), uav::toQgcPlan(mission, terrain, zones));
+  if (args.has("out-geojson")) writeFile(args.get("out-geojson", ""), uav::toGeoJson(mission, terrain, zones));
+  if (args.has("out-kml")) writeFile(args.get("out-kml", ""), uav::toKml(mission, terrain, zones));
+  if (args.has("out-items")) writeFile(args.get("out-items", ""), uav::toMavlinkItemsJson(mission));
 }
 
 int cmdInfo(const Args& args) {
@@ -183,24 +242,7 @@ int cmdBenchmark(const Args& args) {
 int cmdPlan(const Args& args) {
   const uav::Terrain terrain = loadTerrain(args);
 
-  std::vector<uav::GeoZone> geo;
-  for (const std::string& file : args.all("zones")) {
-    const auto z = uav::parseGeoJsonZones(readFile(file));
-    geo.insert(geo.end(), z.begin(), z.end());
-  }
-  for (const std::string& c : args.all("circle")) {
-    const auto v = parseList(c, 3, "circle");
-    uav::GeoZone z;
-    z.kind = uav::GeoZone::Kind::Circle;
-    z.center = uav::LatLon(v[0], v[1]);
-    z.radiusM = v[2];
-    geo.push_back(z);
-  }
-  uav::ZoneSet zones = uav::ZoneSet::fromGeo(geo, terrain);
-  for (const std::string& c : args.all("circle-xy")) {
-    const auto v = parseList(c, 3, "circle-xy");
-    zones.addCircle(uav::Vec2(v[0], v[1]), v[2]);
-  }
+  const uav::ZoneSet zones = loadZones(args, terrain);
 
   auto point = [&](const std::string& geoOpt, const std::string& xyOpt, double fraction) {
     if (args.has(geoOpt)) {
@@ -220,11 +262,7 @@ int cmdPlan(const Args& args) {
   pc.zone_margin_m = args.number("margin", pc.zone_margin_m);
   pc.climb_weight = args.number("climb-weight", pc.climb_weight);
   pc.terrain_weight = args.number("terrain-weight", pc.terrain_weight);
-  uav::ProfileConfig prof;
-  prof.agl_m = args.number("agl", prof.agl_m);
-  prof.max_climb_gradient = args.number("max-climb", prof.max_climb_gradient);
-  prof.max_descent_gradient = args.number("max-descent", prof.max_descent_gradient);
-  prof.max_altitude_m = args.number("max-alt", prof.max_altitude_m);
+  const uav::ProfileConfig prof = profileConfig(args);
   uav::RrtParams rrt;
   rrt.max_iterations = static_cast<std::size_t>(args.integer("rrt-iterations", static_cast<long>(rrt.max_iterations)));
   rrt.step_m = args.number("rrt-step", rrt.step_m);
@@ -252,16 +290,79 @@ int cmdPlan(const Args& args) {
             << mp.mission.items.size() << " waypoints\n";
   if (!mp.profile.within_ceiling) std::cout << "warning:  profile exceeds the altitude ceiling\n";
 
-  if (args.has("out-wpl")) writeFile(args.get("out-wpl", ""), uav::toWpl(mp.mission));
-  if (args.has("out-plan")) writeFile(args.get("out-plan", ""), uav::toQgcPlan(mp.mission, terrain, zones));
-  if (args.has("out-geojson")) writeFile(args.get("out-geojson", ""), uav::toGeoJson(mp.mission, terrain, zones));
-  if (args.has("out-kml")) writeFile(args.get("out-kml", ""), uav::toKml(mp.mission, terrain, zones));
-  if (args.has("out-items")) writeFile(args.get("out-items", ""), uav::toMavlinkItemsJson(mp.mission));
+  writeExports(args, mp.mission, terrain, zones);
 
   if (args.has("ascii")) {
     std::cout << "\n"
               << uav::renderAscii(terrain, zones, mp.path, start, goal, static_cast<int>(args.integer("ascii-width", 72)));
   }
+  return 0;
+}
+
+std::vector<uav::Vec2> surveyPolygon(const Args& args, const uav::Terrain& terrain) {
+  const std::size_t sources =
+      args.all("area").size() + args.all("polygon").size() + args.all("polygon-xy").size();
+  if (sources != 1) throw uav::Error("survey needs exactly one of --area, --polygon and --polygon-xy");
+
+  std::vector<uav::Vec2> points;
+  if (args.has("area")) {
+    const auto shapes = uav::parseGeoJsonZones(readFile(args.get("area", "")));
+    if (shapes.size() != 1 || shapes.front().kind != uav::GeoZone::Kind::Polygon) {
+      throw uav::Error("--area must contain exactly one polygon");
+    }
+    if (shapes.front().holes != 0) throw uav::Error("--area polygon must not have holes; pass them as --zones");
+    for (const uav::LatLon& ll : shapes.front().ring) points.push_back(terrain.toXY(ll));
+    return points;
+  }
+  const std::string name = args.has("polygon") ? "polygon" : "polygon-xy";
+  const auto v = parseNumbers(args.get(name, ""), name);
+  if (v.size() % 2 != 0) throw uav::Error("--" + name + " expects pairs of comma-separated numbers");
+  for (std::size_t i = 0; i < v.size(); i += 2) {
+    points.push_back(name == "polygon" ? terrain.toXY(uav::LatLon(v[i], v[i + 1])) : uav::Vec2(v[i], v[i + 1]));
+  }
+  return points;
+}
+
+int cmdSurvey(const Args& args) {
+  args.requireKnown({"hgt", "crop", "downsample", "synthetic", "seed", "cell", "max-height", "roughness",
+                     "area", "polygon", "polygon-xy", "spacing", "heading", "zones", "circle", "circle-xy",
+                     "margin", "agl", "max-climb", "max-descent", "max-alt", "ascii", "ascii-width",
+                     "out-wpl", "out-plan", "out-geojson", "out-kml", "out-items"});
+  if (!args.has("spacing")) throw uav::Error("survey needs --spacing M");
+  const uav::Terrain terrain = loadTerrain(args);
+  const uav::ZoneSet zones = loadZones(args, terrain);
+  uav::SurveyConfig sc;
+  sc.spacing_m = args.number("spacing", sc.spacing_m);
+  sc.heading_deg = args.number("heading", sc.heading_deg);
+  sc.zone_margin_m = args.number("margin", sc.zone_margin_m);
+  const uav::SurveyPlan sp = uav::planSurvey(terrain, zones, surveyPolygon(args, terrain), sc, profileConfig(args));
+
+  std::cout << std::fixed << std::setprecision(1) << "survey:   " << sp.lines << " lines, " << sc.spacing_m
+            << " m spacing, heading " << sc.heading_deg << " deg, " << sp.length_m << " m horizontal\n";
+  if (args.has("ascii")) {
+    std::cout << uav::renderAscii(terrain, zones, sp.path, sp.path.front(), sp.path.back(),
+                                  static_cast<int>(args.integer("ascii-width", 72)));
+  }
+  if (!sp.conflicts.empty()) {
+    std::cout << "status:   conflict, " << sp.conflicts.size() << " of " << sp.path.size() - 1
+              << " legs touch a no-fly zone; nothing exported\n";
+    for (const uav::SurveyConflict& c : sp.conflicts) {
+      const uav::LatLon a = terrain.toLatLon(c.from);
+      const uav::LatLon b = terrain.toLatLon(c.to);
+      std::cout << std::setprecision(6) << "  leg " << c.leg + 1 << ": " << a.lat << "," << a.lon << " -> " << b.lat
+                << "," << b.lon << "\n";
+    }
+    return 1;
+  }
+  if (!sp.ok()) {
+    std::cout << "status:   the profile exceeds the altitude ceiling; nothing exported\n";
+    return 1;
+  }
+  std::cout << "status:   ok\n"
+            << std::setprecision(2) << "altitude: min AGL " << sp.profile.min_agl << " m, max climb gradient "
+            << sp.profile.max_climb << ", max descent gradient " << sp.profile.max_descent << ", "
+            << sp.mission.items.size() << " waypoints\n";
+  writeExports(args, sp.mission, terrain, zones);
   return 0;
 }
 
@@ -288,6 +389,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (cmd == "plan") return cmdPlan(args);
+    if (cmd == "survey") return cmdSurvey(args);
     if (cmd == "benchmark") return cmdBenchmark(args);
     if (cmd == "gen") return cmdGen(args);
     if (cmd == "info") return cmdInfo(args);

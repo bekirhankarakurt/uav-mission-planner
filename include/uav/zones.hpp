@@ -17,6 +17,7 @@ struct GeoZone {
   LatLon center;                 ///< circle centre
   double radiusM = 0.0;          ///< circle radius
   std::vector<LatLon> ring;      ///< polygon outer ring (not closed)
+  std::size_t holes = 0;         ///< inner rings, which are not kept
 };
 
 /// Parse zones from GeoJSON text. Polygon / MultiPolygon features become polygons;
