@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
@@ -17,6 +18,7 @@ from . import (
     Terrain,
     Zones,
     __version__,
+    add_endpoints,
     benchmark_csv,
     benchmark_markdown,
     parse_geojson_area,
@@ -64,6 +66,11 @@ def _add_mission_options(p: argparse.ArgumentParser) -> None:
     profile.add_argument("--margin", type=float, default=0.0, help="stand-off distance around zones (m)")
     profile.add_argument("--max-climb", type=float, default=0.35)
     profile.add_argument("--max-descent", type=float, default=0.35)
+    phases = p.add_argument_group("takeoff and landing")
+    phases.add_argument("--takeoff", action="store_true", help="start with a takeoff item")
+    phases.add_argument(
+        "--end", choices=("none", "land", "rtl"), default="none", help="land at the last waypoint or return to launch"
+    )
     out = p.add_argument_group("output")
     out.add_argument("--out-wpl")
     out.add_argument("--out-plan")
@@ -150,6 +157,31 @@ def _load_zones(args: argparse.Namespace, terrain: Terrain) -> Zones:
     return zones
 
 
+def _apply_endpoints(
+    args: argparse.Namespace, mission: Mission, terrain: Terrain, zones: Zones, profile: ProfileConfig
+) -> bool:
+    """Add the takeoff and end items and report the return leg. False when it cannot be flown."""
+    res = add_endpoints(
+        mission,
+        terrain,
+        zones,
+        takeoff=args.takeoff,
+        end=args.end,
+        zone_margin_m=args.margin,
+        profile_config=profile,
+    )
+    if not res.return_clear:
+        print("return:   the straight line back to launch touches a no-fly zone; nothing exported")
+        return False
+    if not res.within_ceiling:
+        print("return:   the way back to launch exceeds the altitude ceiling; nothing exported")
+        return False
+    if args.end == "rtl":
+        height = math.ceil(res.return_alt_m - mission.home_alt)
+        print(f"return:   set the autopilot return altitude to at least {height} m above home")
+    return True
+
+
 def _write_exports(args: argparse.Namespace, mission: Mission, terrain: Terrain, zones: Zones) -> None:
     if args.out_wpl:
         _write(args.out_wpl, to_wpl(mission))
@@ -168,6 +200,9 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     zones = _load_zones(args, terrain)
     start = _point(terrain, args.start, args.start_xy, 0.08, "start")
     goal = _point(terrain, args.goal, args.goal_xy, 0.92, "goal")
+    profile = ProfileConfig(
+        agl_m=args.agl, max_climb_gradient=args.max_climb, max_descent_gradient=args.max_descent
+    )
     mp = plan_mission(
         terrain,
         zones,
@@ -175,9 +210,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         goal,
         planner=args.planner,
         planner_config=PlannerConfig(zone_margin_m=args.margin),
-        profile_config=ProfileConfig(
-            agl_m=args.agl, max_climb_gradient=args.max_climb, max_descent_gradient=args.max_descent
-        ),
+        profile_config=profile,
         rrt=RrtParams(max_iterations=args.rrt_iterations, seed=args.seed),
         smooth=args.smooth,
     )
@@ -199,6 +232,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         f"max descent gradient {mp.max_descent:.2f}, {len(mp.mission.items)} waypoints"
     )
 
+    if not _apply_endpoints(args, mp.mission, terrain, zones, profile):
+        return 1
     _write_exports(args, mp.mission, terrain, zones)
     if args.ascii:
         print()
@@ -227,6 +262,12 @@ def _survey_polygon(args: argparse.Namespace, terrain: Terrain) -> List[Tuple[fl
 def _cmd_survey(args: argparse.Namespace) -> int:
     terrain = _load_terrain(args)
     zones = _load_zones(args, terrain)
+    profile = ProfileConfig(
+        agl_m=args.agl,
+        max_climb_gradient=args.max_climb,
+        max_descent_gradient=args.max_descent,
+        max_altitude_m=args.max_alt,
+    )
     sp = plan_survey(
         terrain,
         zones,
@@ -234,12 +275,7 @@ def _cmd_survey(args: argparse.Namespace) -> int:
         spacing_m=args.spacing,
         heading_deg=args.heading,
         zone_margin_m=args.margin,
-        profile_config=ProfileConfig(
-            agl_m=args.agl,
-            max_climb_gradient=args.max_climb,
-            max_descent_gradient=args.max_descent,
-            max_altitude_m=args.max_alt,
-        ),
+        profile_config=profile,
     )
     print(
         f"survey:   {sp.lines} lines, {args.spacing:.1f} m spacing, heading {args.heading:.1f} deg, "
@@ -261,6 +297,8 @@ def _cmd_survey(args: argparse.Namespace) -> int:
         return 1
     print("status:   ok")
     print(f"altitude: min AGL {sp.min_agl:.2f} m, {len(sp.mission.items)} waypoints")
+    if not _apply_endpoints(args, sp.mission, terrain, zones, profile):
+        return 1
     _write_exports(args, sp.mission, terrain, zones)
     return 0
 
