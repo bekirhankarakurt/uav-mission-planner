@@ -16,6 +16,7 @@ Plan terrain-following UAV missions around no-fly zones with A*, Theta* or RRT* 
 - **Area surveys.** Covers a polygon with parallel (lawnmower) lines at a given spacing and heading, and refuses to export when a leg touches a no-fly zone.
 - **Terrain-following altitude profile.** Minimum height above ground (AGL) plus climb and descent gradient limits, so a ridge ahead starts a climb early enough.
 - **Takeoff, landing and return to launch.** Optional mission items, with the way back to launch checked against zones, terrain and ceiling.
+- **Wind and battery estimate.** Optional flight time and energy for the finished mission, including takeoff, landing and return to launch, so you can see before take-off whether the pack is enough.
 - **Ready for the aircraft.** Exports QGroundControl WPL 110, QGroundControl `.plan` (with geofence), a MAVLink-style mission item list, GeoJSON and KML.
 - **Small and dependency-free.** C++17 core with no third-party code; the Python package is a thin pybind11 wrapper with an optional matplotlib plot.
 - **Tested.** C++ unit tests under GCC, Clang and ASan/UBSan, plus a pytest suite, on every push.
@@ -143,6 +144,12 @@ Takeoff and landing items are added to a finished mission, before it is exported
 ends = up.add_endpoints(mp.mission, terrain, zones, takeoff=True, end="rtl")   # or end="land"
 if ends.ok:
     print("return altitude above home:", ends.return_alt_m - mp.mission.home_alt)
+    energy = up.estimate_energy(
+        mp.mission, terrain,
+        up.EnergyConfig(airspeed_mps=12, cruise_power_w=400, wind_speed_mps=3, wind_from_deg=270, battery_wh=200),
+        ends.return_alt_m,
+    )
+    print(energy.time_s, energy.energy_wh, energy.fits)
 else:                                                       # mp.mission.items is now empty
     print("way back clear of zones:", ends.return_clear, "below ceiling:", ends.within_ceiling)
 ```
@@ -202,10 +209,17 @@ Main options of `plan`:
 | `--smooth` | Shortcut the path using line-of-sight checks | off |
 | `--takeoff` | Start with a takeoff item instead of a plain waypoint | off |
 | `--end NAME` | `none`, `land` (at the last waypoint) or `rtl` (return to launch) | `none` |
+| `--airspeed M/S` | Enable the wind and battery energy estimate | off |
+| `--wind SPEED,FROMDEG` | Constant wind; from-direction is meteorological (0 north, 90 east) | 0 |
+| `--climb-rate M/S`, `--descent-rate M/S` | Vertical rates used by the estimate | 3, 2 |
+| `--power W` | Cruise electrical power; required with `--airspeed` | |
+| `--climb-power W`, `--descent-power W` | Power in a climb or descent | `--power` |
+| `--battery-wh WH` | Pack energy; needs `--power`. Omit to skip the battery check | |
+| `--reserve PCT` | Share of the pack kept unused | 20 |
 | `--ascii` | Print an ASCII map | off |
 | `--out-wpl`, `--out-plan`, `--out-geojson`, `--out-kml`, `--out-items` | Output files | |
 
-Options of `survey`, in addition to the terrain, zone, `--agl`, `--margin`, `--max-climb`, `--max-descent`, `--max-alt`, `--takeoff`, `--end`, `--ascii` and `--out-*` options above:
+Options of `survey`, in addition to the terrain, zone, `--agl`, `--margin`, `--max-climb`, `--max-descent`, `--max-alt`, `--takeoff`, `--end`, the energy options, `--ascii` and `--out-*` options above:
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -229,9 +243,17 @@ How `--takeoff` and `--end` behave (`plan` and `survey`):
 - If that line touches a no-fly zone (plus `--margin`), or needs more than `--max-alt`, nothing is exported and the exit code is 1.
 - The items are meant for multirotors: there is no landing approach for fixed-wing aircraft. They have not been tried in QGroundControl, in a simulator or on a vehicle.
 
+How the energy estimate behaves (`plan` and `survey`):
+
+- `--airspeed` turns the estimate on. Other energy options without `--airspeed` are rejected, and `--battery-wh` needs `--power`.
+- The vehicle starts on the ground at home and flies the mission items in order, including takeoff, land and return to launch. RTL climbs or descends to the return altitude printed for the autopilot, flies straight home, then descends to home ground. Vertical metres of those phases are counted once.
+- Each leg uses the wind triangle in the planner's east-north frame: ground speed `sqrt(Va² − cross²) + tailwind`. If the crosswind is at least the airspeed, or the ground speed is at most 0.1 m/s, the mission is not flyable. Leg time is the larger of horizontal distance / ground speed and the vertical time at the climb or descent rate. Climbing time is billed at climb power, descending time at descent power, and any remaining time at cruise power.
+- The command prints flight time (`mm:ss`), distance, the ground-speed range, energy, and remaining battery when `--battery-wh` is set. If the mission is not flyable in the wind, or needs more than the usable energy (`battery × (1 − reserve)`), it prints why, writes no files and exits with 1.
+- Limits of the model: constant wind, constant power per phase, no turns or acceleration, and no battery temperature or voltage sag. It is a pre-flight check, not a substitute for the aircraft's own energy management.
+
 Every command rejects options it does not know, so a mistyped zone option cannot be ignored.
 
-Exit codes: `0` success, `1` no path found (`plan`), a zone conflict or exceeded ceiling (`survey`), or an unsafe way back (`--end rtl`), `2` usage or input error.
+Exit codes: `0` success, `1` no path found (`plan`), a zone conflict or exceeded ceiling (`survey`), an unsafe way back (`--end rtl`), or a mission that is not flyable in the wind or does not fit the battery, `2` usage or input error.
 
 ## Planner comparison
 
@@ -265,7 +287,7 @@ Cost is the planner objective (3D length plus climb and high-ground penalties). 
 
 | Path | Contents |
 |---|---|
-| `include/uav`, `src/` | Core library: `geo`, `json`, `terrain`, `zones`, `planner`, `profile`, `mission`, `survey`, `export`, `render`, `benchmark` |
+| `include/uav`, `src/` | Core library: `geo`, `json`, `terrain`, `zones`, `planner`, `profile`, `mission`, `survey`, `energy`, `export`, `render`, `benchmark` |
 | `cli/main.cpp` | The `uav-plan` tool |
 | `python/bindings.cpp` | pybind11 module `uav_planner._core` |
 | `python/uav_planner/` | Python API re-exports, CLI (`cli.py`) and matplotlib plot (`viz.py`) |
@@ -301,7 +323,7 @@ Coordinates inside the planner are metres east / north of the terrain's south-we
 
 ## Roadmap
 
-- Wind and battery-aware cost models, and a fixed-wing turn-radius constraint.
+- Wind-aware path costs, and a fixed-wing turn-radius constraint.
 - Multi-vehicle and multi-goal missions.
 - Surveys that split concave areas and route around no-fly zones.
 - GeoTIFF and zipped SRTM input, and automatic tile stitching.

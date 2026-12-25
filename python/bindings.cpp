@@ -9,6 +9,7 @@
 
 #include "uav/benchmark.hpp"
 #include "uav/common.hpp"
+#include "uav/energy.hpp"
 #include "uav/export.hpp"
 #include "uav/geo.hpp"
 #include "uav/mission.hpp"
@@ -353,6 +354,62 @@ PYBIND11_MODULE(_core, m) {
       .def_readonly("return_clear", &EndpointResult::return_clear)
       .def_readonly("within_ceiling", &EndpointResult::within_ceiling)
       .def_readonly("return_alt_m", &EndpointResult::return_alt_m);
+
+  py::class_<EnergyConfig>(m, "EnergyConfig")
+      .def(py::init([](const py::kwargs& kw) {
+        EnergyConfig c;
+        KwReader r(kw);
+        r.get("airspeed_mps", c.airspeed_mps);
+        r.get("climb_rate_mps", c.climb_rate_mps);
+        r.get("descent_rate_mps", c.descent_rate_mps);
+        r.get("wind_speed_mps", c.wind_speed_mps);
+        r.get("wind_from_deg", c.wind_from_deg);
+        r.get("cruise_power_w", c.cruise_power_w);
+        r.get("climb_power_w", c.climb_power_w);
+        r.get("descent_power_w", c.descent_power_w);
+        r.get("battery_wh", c.battery_wh);
+        r.get("reserve_fraction", c.reserve_fraction);
+        r.finish();
+        return c;
+      }))
+      .def_readwrite("airspeed_mps", &EnergyConfig::airspeed_mps)
+      .def_readwrite("climb_rate_mps", &EnergyConfig::climb_rate_mps)
+      .def_readwrite("descent_rate_mps", &EnergyConfig::descent_rate_mps)
+      .def_readwrite("wind_speed_mps", &EnergyConfig::wind_speed_mps)
+      .def_readwrite("wind_from_deg", &EnergyConfig::wind_from_deg)
+      .def_readwrite("cruise_power_w", &EnergyConfig::cruise_power_w)
+      .def_readwrite("climb_power_w", &EnergyConfig::climb_power_w)
+      .def_readwrite("descent_power_w", &EnergyConfig::descent_power_w)
+      .def_readwrite("battery_wh", &EnergyConfig::battery_wh)
+      .def_readwrite("reserve_fraction", &EnergyConfig::reserve_fraction);
+
+  py::class_<EnergyLeg>(m, "EnergyLeg")
+      .def_readonly("item_index", &EnergyLeg::item_index)
+      .def_readonly("distance_m", &EnergyLeg::distance_m)
+      .def_readonly("ground_speed_mps", &EnergyLeg::ground_speed_mps)
+      .def_readonly("time_s", &EnergyLeg::time_s)
+      .def_readonly("energy_wh", &EnergyLeg::energy_wh);
+
+  py::class_<EnergyEstimate>(m, "EnergyEstimate")
+      .def_readonly("legs", &EnergyEstimate::legs)
+      .def_readonly("distance_m", &EnergyEstimate::distance_m)
+      .def_readonly("time_s", &EnergyEstimate::time_s)
+      .def_readonly("energy_wh", &EnergyEstimate::energy_wh)
+      .def_readonly("usable_wh", &EnergyEstimate::usable_wh)
+      .def_readonly("remaining_percent", &EnergyEstimate::remaining_percent)
+      .def_readonly("min_ground_speed_mps", &EnergyEstimate::min_ground_speed_mps)
+      .def_readonly("max_ground_speed_mps", &EnergyEstimate::max_ground_speed_mps)
+      .def_readonly("flyable", &EnergyEstimate::flyable)
+      .def_readonly("fits", &EnergyEstimate::fits)
+      .def_readonly("exceed_item", &EnergyEstimate::exceed_item)
+      .def_readonly("unflyable_leg", &EnergyEstimate::unflyable_leg)
+      .def_readonly("message", &EnergyEstimate::message);
+
+  m.def("check_energy_config", &checkEnergyConfig, py::arg("config"));
+  m.def("estimate_energy", &estimateEnergy, py::arg("mission"), py::arg("terrain"), py::arg("config"),
+        py::arg("return_alt_m") = 0.0,
+        "Wind- and battery-aware time and energy of a finished mission. Pass the return altitude "
+        "from add_endpoints when the last item is return-to-launch.");
 
   m.def("add_endpoints", [](Mission& mission, const Terrain& t, const ZoneSet& z, bool takeoff,
                             const std::string& end, double zone_margin_m, const ProfileConfig& prof) {
