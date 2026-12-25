@@ -43,6 +43,7 @@ add_library(uavcore STATIC
   src/profile.cpp
   src/mission.cpp
   src/survey.cpp
+  src/energy.cpp
   src/export.cpp
   src/render.cpp
   src/benchmark.cpp)
@@ -62,7 +63,7 @@ endif()
 
 if(UAV_BUILD_TESTS)
   enable_testing()
-  foreach(name geo json terrain zones planners profile mission survey export benchmark)
+  foreach(name geo json terrain zones planners profile mission survey energy export benchmark)
     add_executable(test_${name} tests/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE uavcore)
     uav_set_warnings(test_${name})
@@ -97,6 +98,21 @@ if(UAV_BUILD_TESTS)
     add_test(NAME cli_rtl_blocked_fails COMMAND uav-plan ${rtl_args} --circle-xy 960,960,200)
     set_tests_properties(cli_rtl_blocked_fails PROPERTIES WILL_FAIL TRUE)
     add_test(NAME cli_survey_land COMMAND uav-plan ${survey_args} --takeoff --end land)
+    add_test(NAME cli_plan_energy COMMAND uav-plan plan --synthetic 6 --seed 3 --airspeed 12 --power 400
+             --wind 3,270 --battery-wh 200 --climb-rate 3 --descent-rate 2 --reserve 20)
+    set_tests_properties(cli_plan_energy PROPERTIES PASS_REGULAR_EXPRESSION "energy:")
+    add_test(NAME cli_energy_needs_airspeed COMMAND uav-plan plan --synthetic 5 --power 400)
+    set_tests_properties(cli_energy_needs_airspeed PROPERTIES PASS_REGULAR_EXPRESSION "--power needs --airspeed")
+    add_test(NAME cli_energy_needs_airspeed_fails COMMAND uav-plan plan --synthetic 5 --power 400)
+    set_tests_properties(cli_energy_needs_airspeed_fails PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME cli_battery_needs_power COMMAND uav-plan plan --synthetic 5 --airspeed 12 --battery-wh 100)
+    set_tests_properties(cli_battery_needs_power PROPERTIES PASS_REGULAR_EXPRESSION "--battery-wh needs --power")
+    add_test(NAME cli_energy_unflyable COMMAND uav-plan plan --synthetic 6 --seed 3 --airspeed 8 --power 400
+             --wind 20,0)
+    set_tests_properties(cli_energy_unflyable PROPERTIES PASS_REGULAR_EXPRESSION "not flyable")
+    add_test(NAME cli_energy_unflyable_fails COMMAND uav-plan plan --synthetic 6 --seed 3 --airspeed 8 --power 400
+             --wind 20,0 --out-wpl unflyable.waypoints)
+    set_tests_properties(cli_energy_unflyable_fails PROPERTIES WILL_FAIL TRUE)
     add_test(NAME cli_bad_end COMMAND uav-plan ${survey_args} --end hover)
     set_tests_properties(cli_bad_end PROPERTIES PASS_REGULAR_EXPRESSION "unknown mission end 'hover'")
     foreach(option margin max-alt)
@@ -118,7 +134,8 @@ if(UAV_BUILD_TESTS)
              --planner astar --margin 10 --agl 60 --max-climb 0.4 --max-descent 0.4 --climb-weight 1
              --terrain-weight 0.2 --max-alt 9000 --rrt-iterations 500 --rrt-step 100 --rrt-seed 2 --smooth
              --takeoff --end land --ascii --ascii-width 40 --out-wpl all.waypoints --out-plan all.plan --out-geojson all.geojson
-             --out-kml all.kml --out-items all.json)
+             --out-kml all.kml --out-items all.json --airspeed 15 --wind 2,180 --climb-rate 3 --descent-rate 2
+             --power 350 --climb-power 450 --descent-power 300 --battery-wh 500 --reserve 20)
     add_test(NAME cli_bench_all_options COMMAND uav-plan benchmark --maps 1 --size 5 --seed 1 --rrt-iterations 300
              --agl 40 --csv)
     add_test(NAME cli_plan_unknown_option COMMAND uav-plan plan --synthetic 5 --circel-xy 500,500,50)

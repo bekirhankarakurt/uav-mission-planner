@@ -13,12 +13,15 @@ from . import (
     Mission,
     PlannerConfig,
     PlannerError,
+    EnergyConfig,
     ProfileConfig,
     RrtParams,
     Terrain,
     Zones,
     __version__,
     add_endpoints,
+    check_energy_config,
+    estimate_energy,
     benchmark_csv,
     benchmark_markdown,
     parse_geojson_area,
@@ -71,6 +74,16 @@ def _add_mission_options(p: argparse.ArgumentParser) -> None:
     phases.add_argument(
         "--end", choices=("none", "land", "rtl"), default="none", help="land at the last waypoint or return to launch"
     )
+    energy = p.add_argument_group("energy estimate")
+    energy.add_argument("--airspeed", type=float, metavar="M/S", help="enable the wind and battery energy estimate")
+    energy.add_argument("--wind", metavar="SPEED,FROMDEG", help="constant wind, meteorological from-direction")
+    energy.add_argument("--climb-rate", type=float, metavar="M/S", help="climb rate (3)")
+    energy.add_argument("--descent-rate", type=float, metavar="M/S", help="descent rate (2)")
+    energy.add_argument("--power", type=float, metavar="W", help="cruise electrical power")
+    energy.add_argument("--climb-power", type=float, metavar="W", help="climb power (defaults to --power)")
+    energy.add_argument("--descent-power", type=float, metavar="W", help="descent power (defaults to --power)")
+    energy.add_argument("--battery-wh", type=float, metavar="WH", help="pack energy, needs --power")
+    energy.add_argument("--reserve", type=float, metavar="PCT", help="unused battery share, percent (20)")
     out = p.add_argument_group("output")
     out.add_argument("--out-wpl")
     out.add_argument("--out-plan")
@@ -157,9 +170,78 @@ def _load_zones(args: argparse.Namespace, terrain: Terrain) -> Zones:
     return zones
 
 
+_ENERGY_OPTIONS = (
+    "wind",
+    "climb_rate",
+    "descent_rate",
+    "power",
+    "climb_power",
+    "descent_power",
+    "battery_wh",
+    "reserve",
+)
+
+
+def _energy_requested(args: argparse.Namespace) -> bool:
+    if args.airspeed is not None:
+        if args.battery_wh is not None and args.power is None:
+            raise argparse.ArgumentTypeError("--battery-wh needs --power")
+        if args.power is None:
+            raise argparse.ArgumentTypeError("--airspeed needs --power")
+        return True
+    for name in _ENERGY_OPTIONS:
+        if getattr(args, name) is not None:
+            raise argparse.ArgumentTypeError(f"--{name.replace('_', '-')} needs --airspeed")
+    return False
+
+
+def _energy_config(args: argparse.Namespace) -> EnergyConfig:
+    wind_speed = 0.0
+    wind_from = 0.0
+    if args.wind:
+        wind_speed, wind_from = _floats(args.wind, 2, "wind")
+    cfg = EnergyConfig(
+        airspeed_mps=args.airspeed,
+        climb_rate_mps=3.0 if args.climb_rate is None else args.climb_rate,
+        descent_rate_mps=2.0 if args.descent_rate is None else args.descent_rate,
+        wind_speed_mps=wind_speed,
+        wind_from_deg=wind_from,
+        cruise_power_w=args.power,
+        climb_power_w=0.0 if args.climb_power is None else args.climb_power,
+        descent_power_w=0.0 if args.descent_power is None else args.descent_power,
+        battery_wh=0.0 if args.battery_wh is None else args.battery_wh,
+        reserve_fraction=(20.0 if args.reserve is None else args.reserve) / 100.0,
+    )
+    check_energy_config(cfg)
+    return cfg
+
+
+def _report_energy(args: argparse.Namespace, mission: Mission, terrain: Terrain, return_alt_m: float) -> bool:
+    if not _energy_requested(args):
+        return True
+    est = estimate_energy(mission, terrain, _energy_config(args), return_alt_m)
+    if not est.flyable:
+        print(f"energy:   not flyable: {est.message}; nothing exported")
+        return False
+    total = int(round(est.time_s))
+    print(
+        f"energy:   {total // 60}:{total % 60:02d}, {est.distance_m:.1f} m, "
+        f"ground speed {est.min_ground_speed_mps:.1f}..{est.max_ground_speed_mps:.1f} m/s, {est.energy_wh:.1f} Wh"
+    )
+    if args.battery_wh is not None:
+        print(f"battery:  {est.remaining_percent:.1f}% remaining, usable {est.usable_wh:.1f} Wh")
+        if not est.fits:
+            print(
+                f"battery:  mission needs {est.energy_wh:.1f} Wh, usable {est.usable_wh:.1f} Wh "
+                f"(exceeded at item {est.exceed_item}); nothing exported"
+            )
+            return False
+    return True
+
+
 def _apply_endpoints(
     args: argparse.Namespace, mission: Mission, terrain: Terrain, zones: Zones, profile: ProfileConfig
-) -> bool:
+) -> Tuple[bool, float]:
     """Add the takeoff and end items and report the return leg. False when it cannot be flown."""
     res = add_endpoints(
         mission,
@@ -172,14 +254,14 @@ def _apply_endpoints(
     )
     if not res.return_clear:
         print("return:   the straight line back to launch touches a no-fly zone; nothing exported")
-        return False
+        return False, res.return_alt_m
     if not res.within_ceiling:
         print("return:   the way back to launch exceeds the altitude ceiling; nothing exported")
-        return False
+        return False, res.return_alt_m
     if args.end == "rtl":
         height = math.ceil(res.return_alt_m - mission.home_alt)
         print(f"return:   set the autopilot return altitude to at least {height} m above home")
-    return True
+    return True, res.return_alt_m
 
 
 def _write_exports(args: argparse.Namespace, mission: Mission, terrain: Terrain, zones: Zones) -> None:
@@ -196,6 +278,7 @@ def _write_exports(args: argparse.Namespace, mission: Mission, terrain: Terrain,
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
+    _energy_requested(args)
     terrain = _load_terrain(args)
     zones = _load_zones(args, terrain)
     start = _point(terrain, args.start, args.start_xy, 0.08, "start")
@@ -232,7 +315,10 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         f"max descent gradient {mp.max_descent:.2f}, {len(mp.mission.items)} waypoints"
     )
 
-    if not _apply_endpoints(args, mp.mission, terrain, zones, profile):
+    ok, return_alt_m = _apply_endpoints(args, mp.mission, terrain, zones, profile)
+    if not ok:
+        return 1
+    if not _report_energy(args, mp.mission, terrain, return_alt_m):
         return 1
     _write_exports(args, mp.mission, terrain, zones)
     if args.ascii:
@@ -260,6 +346,7 @@ def _survey_polygon(args: argparse.Namespace, terrain: Terrain) -> List[Tuple[fl
 
 
 def _cmd_survey(args: argparse.Namespace) -> int:
+    _energy_requested(args)
     terrain = _load_terrain(args)
     zones = _load_zones(args, terrain)
     profile = ProfileConfig(
@@ -297,7 +384,10 @@ def _cmd_survey(args: argparse.Namespace) -> int:
         return 1
     print("status:   ok")
     print(f"altitude: min AGL {sp.min_agl:.2f} m, {len(sp.mission.items)} waypoints")
-    if not _apply_endpoints(args, sp.mission, terrain, zones, profile):
+    ok, return_alt_m = _apply_endpoints(args, sp.mission, terrain, zones, profile)
+    if not ok:
+        return 1
+    if not _report_energy(args, sp.mission, terrain, return_alt_m):
         return 1
     _write_exports(args, sp.mission, terrain, zones)
     return 0

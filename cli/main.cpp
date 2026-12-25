@@ -13,6 +13,7 @@
 
 #include "uav/benchmark.hpp"
 #include "uav/common.hpp"
+#include "uav/energy.hpp"
 #include "uav/export.hpp"
 #include "uav/mission.hpp"
 #include "uav/render.hpp"
@@ -55,10 +56,15 @@ const char* kUsage =
     "  --smooth                shortcut the path with line-of-sight checks\n"
     "  --takeoff               start with a takeoff item instead of a plain waypoint\n"
     "  --end none|land|rtl     land at the last waypoint, or return to launch (none)\n"
+    "  --airspeed M/S          enable the wind and battery energy estimate\n"
+    "  --wind SPEED,FROMDEG    constant wind, meteorological from-direction (0 north, 90 east)\n"
+    "  --climb-rate M/S        climb rate (3)     --descent-rate M/S  descent rate (2)\n"
+    "  --power W               cruise power       --climb-power W --descent-power W (cruise)\n"
+    "  --battery-wh WH         pack energy, needs --power     --reserve PCT  unused share (20)\n"
     "  --ascii [--ascii-width N]   print an ASCII map\n"
     "  --out-wpl F --out-plan F --out-geojson F --out-kml F --out-items F\n"
     "\n"
-    "Survey (also takes the zone, --agl, --margin, climb, --max-alt, --takeoff, --end, --ascii and --out options):\n"
+    "Survey (also takes the zone, --agl, --margin, climb, --max-alt, --takeoff, --end, energy, --ascii and --out options):\n"
     "  --area FILE             GeoJSON file with one polygon\n"
     "  --polygon LAT,LON,...   | --polygon-xy X,Y,...   polygon corners\n"
     "  --spacing M             largest distance between lines (required)\n"
@@ -203,10 +209,78 @@ uav::EndpointConfig endpointConfig(const Args& args) {
   return ends;
 }
 
-/// Add the takeoff and end items and report the return leg. False when it cannot be flown.
+const std::set<std::string> kEnergyOptions = {"airspeed",     "wind",         "climb-rate", "descent-rate",
+                                             "power",        "climb-power",  "descent-power", "battery-wh",
+                                             "reserve"};
+
+void requireEnergyFlags(const Args& args) {
+  if (!args.has("airspeed")) {
+    for (const std::string& name : kEnergyOptions) {
+      if (name != "airspeed" && args.has(name)) throw uav::Error("--" + name + " needs --airspeed");
+    }
+    return;
+  }
+  if (args.has("battery-wh") && !args.has("power")) throw uav::Error("--battery-wh needs --power");
+  if (!args.has("power")) throw uav::Error("--airspeed needs --power");
+}
+
+uav::EnergyConfig energyConfig(const Args& args) {
+  uav::EnergyConfig cfg;
+  cfg.airspeed_mps = args.number("airspeed", cfg.airspeed_mps);
+  cfg.climb_rate_mps = args.number("climb-rate", cfg.climb_rate_mps);
+  cfg.descent_rate_mps = args.number("descent-rate", cfg.descent_rate_mps);
+  cfg.cruise_power_w = args.number("power", cfg.cruise_power_w);
+  cfg.climb_power_w = args.number("climb-power", cfg.climb_power_w);
+  cfg.descent_power_w = args.number("descent-power", cfg.descent_power_w);
+  cfg.battery_wh = args.number("battery-wh", cfg.battery_wh);
+  const double reservePct = args.number("reserve", 100.0 * cfg.reserve_fraction);
+  cfg.reserve_fraction = reservePct / 100.0;
+  if (args.has("wind")) {
+    const auto w = parseList(args.get("wind", ""), 2, "wind");
+    cfg.wind_speed_mps = w[0];
+    cfg.wind_from_deg = w[1];
+  }
+  uav::checkEnergyConfig(cfg);
+  return cfg;
+}
+
+std::string formatMmSs(double time_s) {
+  const long total = std::lround(time_s);
+  const long minutes = total / 60;
+  const long seconds = total % 60;
+  std::ostringstream out;
+  out << minutes << ":" << std::setw(2) << std::setfill('0') << seconds;
+  return out.str();
+}
+
+/// Print the estimate. False when the mission must not be exported.
+bool reportEnergy(const Args& args, const uav::Mission& mission, const uav::Terrain& terrain, double return_alt_m) {
+  if (!args.has("airspeed")) return true;
+  const uav::EnergyConfig cfg = energyConfig(args);
+  const uav::EnergyEstimate est = uav::estimateEnergy(mission, terrain, cfg, return_alt_m);
+  if (!est.flyable) {
+    std::cout << "energy:   not flyable: " << est.message << "; nothing exported\n";
+    return false;
+  }
+  std::cout << std::setprecision(1) << "energy:   " << formatMmSs(est.time_s) << ", " << est.distance_m
+            << " m, ground speed " << est.min_ground_speed_mps << ".." << est.max_ground_speed_mps << " m/s, "
+            << est.energy_wh << " Wh\n";
+  if (cfg.battery_wh > 0.0) {
+    std::cout << "battery:  " << est.remaining_percent << "% remaining, usable " << est.usable_wh << " Wh\n";
+    if (!est.fits) {
+      std::cout << "battery:  mission needs " << est.energy_wh << " Wh, usable " << est.usable_wh
+                << " Wh (exceeded at item " << est.exceed_item << "); nothing exported\n";
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Add the takeoff and end items and report the return leg. `return_alt_m` is set on success.
 bool applyEndpoints(uav::Mission& mission, const uav::Terrain& terrain, const uav::ZoneSet& zones,
-                    const uav::EndpointConfig& ends, const uav::ProfileConfig& prof) {
+                    const uav::EndpointConfig& ends, const uav::ProfileConfig& prof, double& return_alt_m) {
   const uav::EndpointResult res = uav::addEndpoints(mission, terrain, zones, ends, prof);
+  return_alt_m = res.return_alt_m;
   if (!res.return_clear) {
     std::cout << "return:   the straight line back to launch touches a no-fly zone; nothing exported\n";
     return false;
@@ -277,8 +351,10 @@ int cmdPlan(const Args& args) {
                      "start", "start-xy", "goal", "goal-xy", "zones", "circle", "circle-xy", "planner",
                      "margin", "agl", "max-climb", "max-descent", "climb-weight", "terrain-weight", "max-alt",
                      "rrt-iterations", "rrt-step", "rrt-seed", "smooth", "takeoff", "end", "ascii",
-                     "ascii-width",
+                     "ascii-width", "airspeed", "wind", "climb-rate", "descent-rate", "power", "climb-power",
+                     "descent-power", "battery-wh", "reserve",
                      "out-wpl", "out-plan", "out-geojson", "out-kml", "out-items"});
+  requireEnergyFlags(args);
   const uav::Terrain terrain = loadTerrain(args);
 
   const uav::ZoneSet zones = loadZones(args, terrain);
@@ -329,7 +405,9 @@ int cmdPlan(const Args& args) {
             << mp.profile.max_climb << ", max descent gradient " << mp.profile.max_descent << ", "
             << mp.mission.items.size() << " waypoints\n";
   if (!mp.profile.within_ceiling) std::cout << "warning:  profile exceeds the altitude ceiling\n";
-  if (!applyEndpoints(mp.mission, terrain, zones, ends, prof)) return 1;
+  double return_alt_m = 0.0;
+  if (!applyEndpoints(mp.mission, terrain, zones, ends, prof, return_alt_m)) return 1;
+  if (!reportEnergy(args, mp.mission, terrain, return_alt_m)) return 1;
 
   writeExports(args, mp.mission, terrain, zones);
 
@@ -365,8 +443,10 @@ int cmdSurvey(const Args& args) {
   args.requireKnown({"hgt", "crop", "downsample", "synthetic", "seed", "cell", "max-height", "roughness",
                      "area", "polygon", "polygon-xy", "spacing", "heading", "zones", "circle", "circle-xy",
                      "margin", "agl", "max-climb", "max-descent", "max-alt", "takeoff", "end", "ascii",
-                     "ascii-width",
+                     "ascii-width", "airspeed", "wind", "climb-rate", "descent-rate", "power", "climb-power",
+                     "descent-power", "battery-wh", "reserve",
                      "out-wpl", "out-plan", "out-geojson", "out-kml", "out-items"});
+  requireEnergyFlags(args);
   if (!args.has("spacing")) throw uav::Error("survey needs --spacing M");
   const uav::Terrain terrain = loadTerrain(args);
   const uav::ZoneSet zones = loadZones(args, terrain);
@@ -403,7 +483,9 @@ int cmdSurvey(const Args& args) {
             << std::setprecision(2) << "altitude: min AGL " << sp.profile.min_agl << " m, max climb gradient "
             << sp.profile.max_climb << ", max descent gradient " << sp.profile.max_descent << ", "
             << sp.mission.items.size() << " waypoints\n";
-  if (!applyEndpoints(sp.mission, terrain, zones, ends, prof)) return 1;
+  double return_alt_m = 0.0;
+  if (!applyEndpoints(sp.mission, terrain, zones, ends, prof, return_alt_m)) return 1;
+  if (!reportEnergy(args, sp.mission, terrain, return_alt_m)) return 1;
   writeExports(args, sp.mission, terrain, zones);
   return 0;
 }
